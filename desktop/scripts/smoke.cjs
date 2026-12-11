@@ -10,7 +10,7 @@ const {mkdirSync, readFileSync} = require('node:fs');
   delete env.ELECTRON_RUN_AS_NODE;
   const packaged = process.argv.includes('--packaged');
   const folder = process.argv.includes('--folder');
-  const folderRoot = path.resolve(__dirname, '../release/TWeb-Desktop-Portable');
+  const folderRoot = path.resolve(__dirname, `../release/TWeb-Desktop-${require('../package.json').version}-Portable`);
   const electron = await _electron.launch({
     executablePath: folder ? path.join(folderRoot, 'TWeb Desktop.exe') : packaged ? path.resolve(__dirname, '../release/win-unpacked/TWeb Desktop.exe') : require('electron'),
     args: packaged || folder ? [] : [path.resolve(__dirname, '..')],

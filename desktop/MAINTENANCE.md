@@ -1,0 +1,96 @@
+# 桌面版维护与发布
+
+本文的命令在仓库根目录执行，适用于 CMD。日常启动方法见 [README.md](README.md)。
+
+## 源码与上游边界
+
+二次开发代码、图标、测试、依赖锁文件和桌面构建配置均在 `desktop/`。
+`vite.config.mjs` 读取上游配置，`build-compat.mjs` 只在桌面构建时适配缓存键和媒体 URL，不改写上游源文件。
+适配位置的签名改变会使构建失败，此时应复查上游实现并更新桌面适配。
+
+`main.cjs`、`windowLifecycle.cjs` 管窗口、协议和退出确认；`storage.cjs` 与 `launcher.cs` 管应用数据路径。
+不要通过关闭 sandbox、contextIsolation、CSP 或 webSecurity 绕过兼容问题。
+
+## 哪些文件可以清理
+
+| 路径 | 处理方式 |
+|---|---|
+| `desktop/web/` | 前端构建中间产物，可在测试、打包结束后删除；下次使用先运行 `build:web` |
+| `desktop/release/win-unpacked/` | electron-builder 中间产物；确认最终便携目录和 ZIP 正常后可删除 |
+| `desktop/release/builder-debug.yml`、`smoke.png` | 本地构建信息和测试截图，可删除，不上传 |
+| 本次产生的 `tmp/desktop-*.log`、诊断脚本和截图 | 确认属于本次任务后删除，不批量清空 `tmp/` |
+| 已发布的旧版 ZIP 与对应摘要 | 远程 Release 已保留且无需本地归档时可删除 |
+| `desktop/node_modules/` | 构建依赖，保留以便继续开发；删除后先运行 `npm --prefix desktop ci` |
+| `desktop/tests/fixtures/stream.mp4` | 必须保留：由 FFmpeg testsrc2 生成的 12 秒测试片，不是聊天视频 |
+| 任何 `TWeb Desktop Data/`、`Downloads/`、`desktop/release/dev-data/` | 视为私有数据，不能作为垃圾目录自动删除 |
+| `tmp/previews`、预览会话和共享缓存 | 可能正被其他会话使用，不随桌面清理删除；停止预览遵循根目录 AGENTS.md |
+
+保留最新 ZIP 及其 SHA-256 摘要，以及用户正在使用的整个便携文件夹。
+不要按通配符删除所有 release 子目录；版本目录中也可能已有真实登录数据。
+
+## 登录信息与 Git
+
+正式便携版的数据位于启动器旁的 `TWeb Desktop Data/`。未设置本地锁定密码时，
+账号会话按 JSON 值存于 Chromium Local Storage 的 LevelDB；设置本地锁定密码后，
+敏感会话记录转入 IndexedDB 加密存储。它不是 Telegram Desktop 的 tdata 或单独的 session 文件。
+Telegram 两步验证密码（2FA）不同于应用的本地锁定密码，不能据此认定本地会话已经加密。
+迁移前完全退出程序，备份整个数据目录，不手工编辑数据库文件。
+
+`desktop/.gitignore` 排除了发行目录、依赖、构建目录、私有数据、下载、日志、环境文件和签名密钥。
+`.git/info/exclude` 可以补充本机规则，但它不会随仓库同步，不能替代已提交的 `.gitignore`。
+忽略规则不作用于已经被跟踪的文件。根目录已由上游跟踪的 `.env` 保持原样，个人 API 配置应放在已忽略的 `.env.local`。
+
+提交前至少检查：
+
+```cmd
+git status --short
+git check-ignore -v "desktop/release/example/TWeb Desktop Data/Local Storage/leveldb/CURRENT" ".env.local"
+git add -- desktop
+git diff --cached --name-only
+git diff --cached --check
+```
+
+暂存区中只能有预期的源码、文档、图标、锁文件和人工生成的测试素材。
+不能包含账号会话、验证码、密码、API 私密配置、访问令牌、聊天截图或下载文件。
+源码修复按一个功能整理成一个提交；只在用户要求提交或发布时执行对应操作。
+
+## 验证与生成发行包
+
+```cmd
+npm --prefix desktop test
+pnpm exec oxlint desktop
+npm --prefix desktop run dist
+node desktop/scripts/smoke.cjs --folder
+npm --prefix desktop run test:regression
+```
+
+`dist` 会重新生成图标和前端，再创建全新的版本目录及 ZIP。同版本目录已存在时会拒绝覆盖，
+应先将已有目录改名或移走，保留其中数据。不要直接压缩已经登录的程序目录来发布。
+顺序应为先生成干净发行 ZIP，再运行会创建本地数据和下载文件的测试。
+
+`test:regression` 使用独立的开发数据目录，不复制真实登录信息，也不发送 Telegram 消息。
+完整前端或上游变化还需运行根项目要求的测试、类型检查和 lint；桌面专项验证不替代上游检查。
+
+## 发布版本
+
+1. 更新 `desktop/package.json`、对应锁文件版本，以及 [CHANGELOG.md](CHANGELOG.md)。
+2. 完成上述验证，检查 ZIP 条目不含运行数据、环境文件、日志或测试临时目录。
+3. 为实际要上传的 ZIP 计算 SHA-256；若包内说明文档或其他字节变动，必须重新计算。
+4. 将源码改动整理成一个提交，推送到自己的 `origin/master`，上游仍保留为 `upstream`。
+5. 用户要求发布时，再为该提交创建 `desktop-v<版本>` 标签并推送，创建 GitHub Release。
+6. Release 只附加干净 ZIP 和摘要文件，核对远端大小及 SHA-256 后发布。
+
+已发布的旧版本和附件保留原样，不用新的构建覆盖历史附件。
+GitHub 认证交给系统凭据管理器，不在脚本、文档、远程 URL 或提交中写入令牌。
+
+## 同步上游
+
+确认工作已保存，再执行：
+
+```cmd
+git fetch upstream
+git merge upstream/master
+```
+
+检查桌面构建适配点、完成验证，再推送自己的仓库。
+源码同步、重新打包与已安装应用自动更新是不同的事；当前未实现应用自动更新。

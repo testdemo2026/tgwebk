@@ -12,7 +12,7 @@ function run(args) {
 
 if(!process.env.npm_execpath) throw new Error('Run this script with npm run build:web');
 // npm exec resolves the checkout's own Vite. Keep all upstream build configuration intact.
-run(['exec', '--', 'vite', 'build', '--outDir', output]);
+run(['exec', '--', 'vite', 'build', '--config', path.join(root, 'desktop/vite.config.mjs'), '--outDir', output]);
 // Upstream deliberately does not copy public/: its production server layers it under dist/.
 // Merge it into the desktop payload without overwriting freshly built entry points.
 if(!existsSync(path.join(output, 'index.html'))) throw new Error('Vite did not produce index.html');

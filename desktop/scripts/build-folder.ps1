@@ -2,7 +2,8 @@ param([switch]$Zip)
 $ErrorActionPreference = 'Stop'
 $desktopRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $releaseRoot = Join-Path $desktopRoot 'release'
-$folder = Join-Path $releaseRoot 'TWeb-Desktop-Portable'
+$version = (Get-Content (Join-Path $desktopRoot 'package.json') -Raw | ConvertFrom-Json).version
+$folder = Join-Path $releaseRoot "TWeb-Desktop-$version-Portable"
 # Never stage user data from an earlier run. A pre-existing distribution folder is kept intact.
 if(Test-Path -LiteralPath $folder) { throw "Output folder already exists: $folder. Move it aside before rebuilding." }
 New-Item -ItemType Directory -Path $folder | Out-Null
@@ -15,7 +16,6 @@ $launcherSource = Join-Path $desktopRoot 'launcher.cs'
 if($LASTEXITCODE -ne 0) { throw 'Failed to compile portable launcher' }
 Copy-Item -LiteralPath (Join-Path $desktopRoot 'PORTABLE.txt') -Destination $folder
 if($Zip) {
-  $version = (Get-Content (Join-Path $desktopRoot 'package.json') -Raw | ConvertFrom-Json).version
   $archive = Join-Path $releaseRoot "TWeb-Desktop-$version-x64-Folder-Portable.zip"
   Compress-Archive -LiteralPath $folder -DestinationPath $archive -CompressionLevel Optimal -Force
   Write-Output "ZIP: $archive"

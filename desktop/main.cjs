@@ -4,6 +4,7 @@ const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {assetPath, devUrl} = require('./paths.cjs');
 const {configureStorage, downloadPath} = require('./storage.cjs');
+const configureWindowClose = require('./windowLifecycle.cjs');
 
 let storage;
 try {
@@ -74,6 +75,7 @@ function createWindow() {
     webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, spellcheck: false}
   });
   mainWindow.once('ready-to-show', () => mainWindow.show());
+  configureWindowClose(mainWindow, dialog);
   mainWindow.on('closed', () => { mainWindow = undefined; });
   mainWindow.webContents.setWindowOpenHandler(({url}) => {
     void openExternal(url);
@@ -114,6 +116,15 @@ if(!app.requestSingleInstanceLock()) {
       const file = assetPath(webRoot, request.url);
       if(!file || !existsSync(file) || !statSync(file).isFile()) return new Response('Not found', {status: 404});
       return net.fetch(pathToFileURL(file).href, {method: request.method, headers: request.headers});
+    });
+    // These are local CacheStorage / ServiceWorker namespaces, never network hosts.
+    // A stream requested before its worker is ready must fail instead of reaching DNS.
+    protocol.handle('https', (request) => {
+      const host = new URL(request.url).hostname;
+      if(host === 'tweb-media.invalid' || host === 'tweb-cache.invalid') {
+        return new Response('Local service worker is not ready', {status: 503});
+      }
+      return net.fetch(request, {bypassCustomProtocolHandlers: true});
     });
     session.defaultSession.setDownloadPath(storage.paths.downloads);
     const reservedDownloads = new Set();

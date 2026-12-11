@@ -10,10 +10,13 @@ Downloads/         : all application downloads (duplicate names are numbered)
 Keep both directories when moving or updating the application.
 Do not overwrite or delete your data folders when updating the app files.
 To reuse the previous portable edition, copy its "TWeb Desktop Data" beside this launcher while both apps are closed.
+Back up your data before upgrading. The portable folder name does not determine the app version.
 
 The launcher redirects temporary and AppData environment variables before Electron starts.
 Application storage paths and downloads are redirected by the main process as well.
 External links are displayed for manual use rather than opening another program.
+If playback or a call prevents closing, choose Exit or Keep using in the exit confirmation.
+Login data is private. Never upload TWeb Desktop Data, Downloads, logs or diagnostic screenshots to Git.
 This is path confinement, not an OS sandbox. Windows, antivirus, drivers and framework
 startup can still produce system-managed records outside the application folder.
 An absolute no-writes-outside guarantee requires OS-level isolation and a file I/O audit.

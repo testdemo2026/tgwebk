@@ -1,6 +1,6 @@
 {
   "name": "tweb-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Desktop shell for Telegram Web K",
   "author": "tweb desktop contributors",
@@ -14,7 +14,8 @@
     "icons": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-icons.ps1",
     "dist": "npm run icons && npm run build:web && node scripts/package.cjs --zip",
     "test": "node --test tests/*.test.cjs",
-    "test:smoke": "node scripts/smoke.cjs"
+    "test:smoke": "node scripts/smoke.cjs",
+    "test:regression": "node scripts/regression.cjs"
   },
   "devDependencies": {
     "electron": "45.7.0",
@@ -24,7 +25,7 @@
     "appId": "org.tweb.desktop",
     "productName": "TWeb Desktop",
     "directories": {"output": "release"},
-    "files": ["main.cjs", "paths.cjs", "storage.cjs", "package.json", "assets/icon.ico"],
+    "files": ["main.cjs", "paths.cjs", "storage.cjs", "windowLifecycle.cjs", "package.json", "assets/icon.ico"],
     "extraResources": [
       {"from": "web", "to": "web", "filter": ["**/*", "!**/*.map"]},
       {"from": "../LICENSE", "to": "LICENSE.tweb"}

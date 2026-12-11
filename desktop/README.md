@@ -4,6 +4,8 @@
 桌面代码、依赖锁文件、便携打包配置都只放在 `desktop/`，无需修改根目录的 package.json。
 应用仍使用 Web 技术绘制界面，可直接运行，不依赖浏览器窗口或外部 Web 服务器。
 
+使用和开发说明见下文；清理目录、敏感信息检查、Git 提交和版本发布流程见 [MAINTENANCE.md](MAINTENANCE.md)。
+
 ## 本地运行和 Windows 便携版
 
 先按照根项目说明安装前端依赖，配置 `.env.local` 中自己的 Telegram API ID / hash。
@@ -11,7 +13,7 @@
 
 在仓库根目录执行：
 
-```powershell
+```cmd
 npm --prefix desktop ci
 npm --prefix desktop run build:web
 npm --prefix desktop start
@@ -19,16 +21,16 @@ npm --prefix desktop start
 
 生成 Windows x64 文件夹便携版 ZIP（本机 Windows 上执行）：
 
-```powershell
+```cmd
 npm --prefix desktop run dist
 ```
 
-输出为 `desktop/release/TWeb-Desktop-0.1.0-x64-Folder-Portable.zip`。
+输出为 `desktop/release/TWeb-Desktop-0.1.1-x64-Folder-Portable.zip`。
 请完整解压 ZIP 到可写目录，再运行根目录 `TWeb Desktop.exe`；不要从压缩软件内直接运行。
 目录结构：
 
 ```text
-TWeb-Desktop-Portable/
+TWeb-Desktop-0.1.1-Portable/
   TWeb Desktop.exe       # 带原图标的启动器，先设置环境再启动 Electron
   app/                   # Electron 和前端资源，运行时无需再解压
   TWeb Desktop Data/     # 登录数据、缓存、Temp、Logs、CrashDumps、System
@@ -38,11 +40,12 @@ TWeb-Desktop-Portable/
 
 后两个数据目录在首次运行时创建。移动应用时一起移动整个文件夹。
 更新时只替换启动器和 app，保留 `TWeb Desktop Data` 和 `Downloads`。
+升级前完全退出新旧程序，建议先备份这两个数据目录。目录名可以保留为旧的 `TWeb-Desktop-Portable`，程序并不依赖版本目录名。
 旧单文件便携版的 `TWeb Desktop Data` 可在程序关闭时复制到新启动器旁边沿用。
 不会自动迁移此前 AppData 中的数据，也不会因目录不可写而退回到 AppData。
 启动器使用 Windows 自带 .NET Framework 4.x；构建时使用其 csc.exe 编译。
 `pack` 只生成文件夹，不生成 ZIP。
-为防止将使用过的登录数据打进 ZIP，构建器遇到已有 `release/TWeb-Desktop-Portable` 会拒绝覆盖；
+为防止将使用过的登录数据打进 ZIP，构建器遇到已有同版本 `release/TWeb-Desktop-<版本>-Portable` 会拒绝覆盖；
 重建前请将其整体移走或改名，妥善保留其中的数据。
 首次打包需要联网下载 Electron 和打包工具。
 当前未配置代码签名证书或应用自动更新；发布版还需要设置品牌、正式 appId 和签名。
@@ -55,21 +58,41 @@ TWeb-Desktop-Portable/
 
 `build:web` 使用上游 Vite 配置编译，并将 public 静态资源合入桌面资源目录，
 不会生成上游 Build 提交，也不会修改上游构建脚本。
+桌面配置 `vite.config.mjs` 在页面和 Worker 构建中加入 `build-compat.mjs`：
+CacheStorage 键转换为 HTTP(S) 命名空间，原生媒体流地址使用本地 ServiceWorker 响应的 HTTPS 虚拟地址，
+并在桌面 HTML 的 media-src 中允许该虚拟地址。没有关闭 CSP 或 webSecurity。
+虚拟地址的网络回退在主进程直接返回 503，其他 HTTPS 请求仍交给原生网络栈。
+页面保持 `tweb://app` 源，因此旧版本登录、IndexedDB 和 LocalStorage 无需迁移。
+如果上游被适配的函数发生变化，构建会报错要求复查，避免悄悄漏掉兼容处理。
 它检查产物的 minifier 正确性，不等于运行上游完整发布检查。
 合并上游或修改前端后，另运行 `pnpm test --run`、`pnpm run typecheck` 和 `pnpm lint`。
 
-## 开发
+## 在 CMD 中启动网页和桌面开发
 
-按根目录 AGENTS.md 使用 `scripts/start-preview.sh --share --detach --label 桌面开发`
-启动前端；将脚本实际打印的地址传给桌面壳：
+在 CMD 中进入仓库目录，显式使用 Git 自带的 Bash。下面的 Git 安装路径请改为本机实际路径，
+不要使用 Windows 自带、可能转入 WSL 的 bash.exe：
 
-```powershell
-$env:TWEB_DESKTOP_URL='http://localhost:9101/'
+```cmd
+cd /d E:\tg\tgwebk
+set "TWEB_GIT_BASH=C:\Program Files\Git\bin\bash.exe"
+"%TWEB_GIT_BASH%" scripts/start-preview.sh --share --label "web-dev"
+```
+
+`--label` 后的名称不可省略。保持终端运行，在浏览器中打开脚本打印的地址；通常为 `http://localhost:9101/`，
+端口被占用或已有预览运行时，以打印的地址为准。`--share` 不需要预置 Telegram 登录凭据，打开后自行登录。
+网页版与便携桌面版使用不同的存储源，登录状态独立，不会自动共享。
+
+开发桌面窗口时，另开一个 CMD，传入刚才打印的地址：
+
+```cmd
+cd /d E:\tg\tgwebk
+set "TWEB_DESKTOP_URL=http://localhost:9101/"
 npm --prefix desktop run dev
 ```
 
 只有显式 `--dev` 才接受这个变量，且只接受本机 HTTP 地址；安装包始终加载随包发布的资源。
-Windows 上可用 Git Bash 运行预览脚本。
+开发模式的 Electron 数据位于 `desktop/release/dev-data/`，与正式便携版分开。
+单独运行构建后的桌面界面可用 `npm --prefix desktop start`；清理过 `desktop/web/` 后需先重新 `build:web`。
 
 ## 架构与边界
 
@@ -88,12 +111,15 @@ Windows 上可用 Git Bash 运行预览脚本。
 检查登录界面、本地资源、secure context 及 Node 隔离，截图写到 `desktop/release/smoke.png`。
 `node desktop/scripts/smoke.cjs --folder` 从根目录原生启动器启动真实程序，验证所有配置路径、子进程环境变量和工作目录均在便携目录下，并验证两个同名 Blob 下载落盘且互不覆盖。
 测试会在便携文件夹生成测试数据和下载文件，但不登录或发送消息。发行 ZIP 必须在运行测试前从全新目录生成。
+`npm --prefix desktop run test:regression` 使用独立测试配置，验证页面、普通 Worker、SharedWorker 和
+ServiceWorker 的缓存写入，测试 12 秒本地生成的视频的连续播放、分段 Range 请求、拖动播放，
+以及 beforeunload 阻止退出时取消和确认关闭的两条路径。不会使用真实账号或发送 Telegram 消息。
 
 ## 跟随上游更新
 
 当前已配置的远程仓库如下，可用 `git remote -v` 检查：
 
-```powershell
+```text
 origin    https://github.com/testdemo2026/tgwebk.git
 upstream  https://github.com/morethanwords/tweb.git
 ```
@@ -101,7 +127,7 @@ upstream  https://github.com/morethanwords/tweb.git
 本地二次开发提交保存到自己的 fork。不要把构建产物、登录数据、API 配置提交进去。
 每次同步前先保存工作并确认工作区干净，再执行：
 
-```powershell
+```cmd
 git fetch upstream
 git merge upstream/master
 npm --prefix desktop ci

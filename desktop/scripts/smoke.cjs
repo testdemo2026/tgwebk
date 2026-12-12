@@ -10,9 +10,9 @@ const {mkdirSync, readFileSync} = require('node:fs');
   delete env.ELECTRON_RUN_AS_NODE;
   const packaged = process.argv.includes('--packaged');
   const folder = process.argv.includes('--folder');
-  const folderRoot = path.resolve(__dirname, `../release/TWeb-Desktop-${require('../package.json').version}-Portable`);
+  const folderRoot = path.resolve(__dirname, `../release/tgwebk-${require('../package.json').version}-Portable`);
   const electron = await _electron.launch({
-    executablePath: folder ? path.join(folderRoot, 'TWeb Desktop.exe') : packaged ? path.resolve(__dirname, '../release/win-unpacked/TWeb Desktop.exe') : require('electron'),
+    executablePath: folder ? path.join(folderRoot, 'tgwebk.exe') : packaged ? path.resolve(__dirname, '../release/win-unpacked/tgwebk.exe') : require('electron'),
     args: packaged || folder ? [] : [path.resolve(__dirname, '..')],
     env
   });
@@ -45,6 +45,9 @@ const {mkdirSync, readFileSync} = require('node:fs');
         env: Object.fromEntries(['TEMP', 'TMP', 'TMPDIR', 'APPDATA', 'LOCALAPPDATA', 'CHROME_LOG_FILE'].map((name) => [name, process.env[name]])),
         cwd: process.cwd()
       }));
+      const paths = await page.evaluate(() => window.desktopDownloads.paths());
+      assert.equal(paths.destination, storage.paths.downloads);
+      assert.equal(paths.cache, path.join(storage.paths.userData, 'Service Worker', 'CacheStorage'));
       for(const value of [...Object.values(storage.paths), ...Object.values(storage.env), storage.cwd]) {
         const relative = path.relative(folderRoot, value);
         assert.ok(!relative.startsWith('..') && !path.isAbsolute(relative), `Outside portable folder: ${value}`);

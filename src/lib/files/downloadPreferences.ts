@@ -3,19 +3,51 @@ import {MIB} from '@appManagers/utils/download/parallelDownload';
 
 export const tuning = {
   threads: [1, 2, 4, 8, 16],
-  tasks: [1, 2, 3, 4],
+  tasks: [1, 2, 3, 4, 8],
+  pool: [1, 2, 4, 8, 16],
+  delay: [0, 1, 2, 5, 10, 30],
   partSize: [MIB / 4, MIB / 2, MIB]
 };
 
 export type DownloadPreferences = Record<keyof typeof tuning, number> & {
   destination?: FileSystemDirectoryHandle,
   cache?: FileSystemDirectoryHandle,
-  cacheId?: string
+  cacheId?: string,
+  destinationPath?: string,
+  cachePath?: string,
+  resume: boolean,
+  skipSame: boolean,
+  newestFirst: boolean,
+  group: boolean,
+  rewrite: boolean,
+  prefix: boolean,
+  extensions: string,
+  exclude: boolean
 };
 
-export const defaults: DownloadPreferences = {threads: 4, tasks: 2, partSize: MIB};
+export const defaults: DownloadPreferences = {
+  threads: 4, tasks: 2, partSize: MIB, pool: 8, delay: 0,
+  resume: true, skipSame: false, newestFirst: false, group: false, rewrite: false, prefix: true, extensions: '', exclude: false
+};
+
+export type DownloadPaths = {destination: string, cache: string};
+
+export const desktopDownloads = (window as Window & {
+  desktopDownloads?: {
+    paths(): Promise<DownloadPaths>,
+    saved(key: string): Promise<{name: string, size: number}>,
+    show(name: string, size: number, directory: string, open: boolean): Promise<boolean>,
+    selected(name: string): Promise<string | undefined>,
+    exists(name: string, size: number): Promise<boolean>
+  }
+}).desktopDownloads;
 
 const storage = new IDBStorage({name: 'tweb-downloads', version: 1, stores: [{name: 'preferences'}]}, 'preferences');
+
+export const downloadHistory = {
+  read: <T>(key: string) => storage.get<T[]>(key),
+  write: (key: string, rows: unknown[]) => rows.length ? storage.save(key, rows) : storage.delete(key)
+};
 
 export async function readPreferences(user: PeerId) {
   const prefs = {...defaults, ...await storage.get<DownloadPreferences>(String(user))};

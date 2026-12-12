@@ -664,6 +664,12 @@ export const AppAutoDownloadFileTab =
     getComponentModule: () => import('../sidebarLeft/tabs/autoDownload/file')
   });
 
+export const AppDownloadCenterTab =
+  scaffoldSolidJSTabEventable({
+    title: 'Downloads.Center',
+    getComponentModule: () => import('@components/sidebarLeft/tabs/downloadCenter')
+  });
+
 export const AppDownloadsTab =
   scaffoldSolidJSTabEventable({
     title: 'Downloads.Settings',

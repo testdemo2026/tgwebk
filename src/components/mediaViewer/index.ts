@@ -391,15 +391,16 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
   };
 
   onDownloadClick = async(_: any, docId?: DocId) => {
+    const {message, index} = this.target;
+    const source = message && {peerId: message.peerId, mid: message.mid, index};
     if(docId) {
       const doc = await this.managers.appDocsManager.getDoc(docId);
-      appDownloadManager.downloadToDisc({media: doc, queueId: hotReloadGuard.appImManager.chat.bubbles.lazyLoadQueue.queueId});
+      appDownloadManager.downloadToDisc({media: doc, source, queueId: hotReloadGuard.appImManager.chat.bubbles.lazyLoadQueue.queueId});
       return;
     }
-    const {message, index} = this.target;
     const media = getMediaFromMessageOrRich(message, index);
     if(!media) return;
-    appDownloadManager.downloadToDisc({media, queueId: hotReloadGuard.appImManager.chat.bubbles.lazyLoadQueue.queueId});
+    appDownloadManager.downloadToDisc({media, source, queueId: hotReloadGuard.appImManager.chat.bubbles.lazyLoadQueue.queueId});
   };
 
   onCopyMediaClick = () => {

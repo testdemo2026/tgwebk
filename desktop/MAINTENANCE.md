@@ -4,11 +4,11 @@
 
 ## 源码与上游边界
 
-二次开发代码、图标、测试、依赖锁文件和桌面构建配置均在 `desktop/`。
-`vite.config.mjs` 读取上游配置，`build-compat.mjs` 只在桌面构建时适配缓存键和媒体 URL，不改写上游源文件。
+桌面外壳、图标、打包脚本和桌面端测试位于 `desktop/`。下载设置、队列和分片调度位于 `src/`，见 [下载设置与 tdl 对照](DOWNLOADS.md)。
+`vite.config.mjs` 读取上游配置，`build-compat.mjs` 只在桌面构建时适配缓存键和媒体 URL，不改写上游的协议适配代码。
 适配位置的签名改变会使构建失败，此时应复查上游实现并更新桌面适配。
 
-`main.cjs`、`windowLifecycle.cjs` 管窗口、协议和退出确认；`storage.cjs` 与 `launcher.cs` 管应用数据路径。
+`main.cjs`、`windowLifecycle.cjs` 管窗口、协议和退出确认。`downloads-preload.cjs` 只提供默认目录、已授权目录名对应的路径和下载查重接口。`storage.cjs` 与 `launcher.cs` 管应用数据路径。
 不要通过关闭 sandbox、contextIsolation、CSP 或 webSecurity 绕过兼容问题。
 
 ## 哪些文件可以清理

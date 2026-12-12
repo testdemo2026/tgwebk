@@ -1,5 +1,8 @@
-## Telegram Web K
-Based on Webogram, patched and improved. Available for everyone here: https://web.telegram.org/k/
+# tgwebk
+
+[Windows portable releases](https://github.com/testdemo2026/tgwebk/releases/latest) | [Desktop guide](desktop/README.md) | [Downloads](desktop/DOWNLOADS.md)
+
+tgwebk is a desktop client based on [Telegram Web K](https://github.com/morethanwords/tweb) and Webogram.
 
 
 ### Developing

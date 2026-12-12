@@ -1,10 +1,12 @@
+import {webcrypto} from 'node:crypto';
 import type {Document} from '@layer';
 import {describe, expect, it, vi} from 'vitest';
 import deferredPromise from '@helpers/cancellablePromise';
 import pause from '@helpers/schedulers/pause';
 import readBlobAsUint8Array from '@helpers/blob/readBlobAsUint8Array';
 import {MIB, parallelism} from '@appManagers/utils/download/parallelDownload';
-import {DownloadQueue, newFile, saveParallel} from '@lib/files/saveParallel';
+import {defaults as prefs} from '@lib/files/downloadPreferences';
+import {DownloadQueue, newFile, saveParallel, matchExtension, sameFile, correctExtension} from '@lib/files/saveParallel';
 import makeDownloadingFileManager from '@/tests/helpers/downloadingFileManager';
 import type {MyUploadFile} from '@appManagers/apiFileManager';
 import noop from '@helpers/noop';
@@ -13,12 +15,12 @@ const media = {
   _: 'document', id: '91', dc_id: 2, file_name: 'song.mp3', size: 5 * MIB + 3,
   mime_type: 'audio/mpeg', file_reference: new Uint8Array([1]), access_hash: '2'
 } as Document.document;
-const prefs = {threads: 4, tasks: 2, partSize: MIB};
 
-function transfer(target?: FileSystemFileHandle) {
+function transfer(target?: FileSystemFileHandle, size = media.size) {
+  const source = {...media, size};
   const requests: {offset: number, limit: number, part: ReturnType<typeof deferredPromise<MyUploadFile>>}[] = [];
   const manager = makeDownloadingFileManager({
-    appDocsManager: {getDoc: () => media},
+    appDocsManager: {getDoc: () => source},
     requestFilePart({offset, limit}: {offset: number, limit: number}) {
       const part = deferredPromise<MyUploadFile>();
       requests.push({offset, limit, part});
@@ -26,9 +28,9 @@ function transfer(target?: FileSystemFileHandle) {
     }
   });
   const result = manager.downloadMedia({
-    media, downloadId: target && 'directory', parallel: {...prefs, target}
+    media: source, downloadId: target && 'directory', parallel: {...prefs, target}
   });
-  const answer = async(index: number, length = Math.min(MIB, media.size - index * MIB)) => {
+  const answer = async(index: number, length = Math.min(MIB, size - index * MIB)) => {
     requests[index].part.resolve({
       _: 'upload.file', bytes: new Uint8Array(length).fill(index + 1),
       mtime: 0, type: {_: 'storage.fileUnknown'}
@@ -39,6 +41,117 @@ function transfer(target?: FileSystemFileHandle) {
 }
 
 describe('parallel downloads', () => {
+  it('uses tdl defaults and bounds prefetch even if the first part stalls', async() => {
+    expect(prefs).toMatchObject({threads: 4, tasks: 2, pool: 8, partSize: MIB, delay: 0});
+    const {requests, answer, result} = transfer(undefined, 12 * MIB);
+    await pause(0);
+    for(let i = 1; i < 8; ++i) await answer(i);
+    expect(requests).toHaveLength(8);
+    await answer(0);
+    expect(requests).toHaveLength(12);
+    for(let i = 8; i < 12; ++i) await answer(i);
+    expect((await result).size).toBe(12 * MIB);
+  });
+
+  it('resumes after cancellation, refetches a damaged part and commits the exact bytes', async() => {
+    const cache = new Map<string, Blob>();
+    const requests: number[] = [];
+    const gate = deferredPromise<void>();
+    const source = new Uint8Array(media.size);
+    for(let i = 0; i < source.length; ++i) source[i] = i % 251;
+    const start = (pauseAfterTwo: boolean) => {
+      const manager = makeDownloadingFileManager({
+        rootScope: {myId: 123, dispatchEvent: noop},
+        appDocsManager: {getDoc: () => media},
+        async requestFilePart({offset, limit}: {offset: number, limit: number}) {
+          requests.push(offset);
+          if(pauseAfterTwo && offset >= 2 * MIB) await gate;
+          return {_: 'upload.file', bytes: source.slice(offset, offset + limit)};
+        }
+      });
+      Object.assign((manager as any).cacheStorage, {
+        getFile: async(key: string) => {
+          if(!cache.has(key)) throw new Error('Missing');
+          return cache.get(key);
+        },
+        saveFile: async(key: string, blob: Blob) => cache.set(key, blob),
+        delete: async(key: string) => cache.delete(key)
+      });
+      return manager.downloadMedia({media, parallel: prefs});
+    };
+    vi.stubGlobal('crypto', webcrypto);
+    try {
+      const first = start(true);
+      await vi.waitFor(() => expect(cache.size).toBe(2));
+      const cancelled = expect(first).rejects.toMatchObject({type: 'DOWNLOAD_CANCELED'});
+      first.cancel();
+      gate.resolve();
+      await cancelled;
+      const damaged = [...cache.keys()].find((key) => key.endsWith('_' + MIB));
+      expect(damaged).toBeDefined();
+      cache.set(damaged, new Blob([new Uint8Array(MIB + 32)]));
+      requests.length = 0;
+      const bytes = await readBlobAsUint8Array(await start(false));
+      expect(requests.sort((a, b) => a - b)).toEqual([MIB, 2 * MIB, 3 * MIB, 4 * MIB, 5 * MIB]);
+      expect(bytes.length).toBe(source.length);
+      expect(bytes.every((value, i) => value === source[i])).toBe(true);
+      await vi.waitFor(() => expect(cache.size).toBe(0));
+    } finally {
+      gate.resolve();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('corrects known headers without guessing ambiguous containers', () => {
+    expect(correctExtension('a.bin', new Uint8Array([255, 216, 255]))).toBe('a.jpg');
+    expect(correctExtension('a.apk', new TextEncoder().encode('PK'))).toBe('a.apk');
+    expect(correctExtension('a', new TextEncoder().encode('0000ftypisom'))).toBe('a.mp4');
+    expect(correctExtension('a.jpeg', new Uint8Array([255, 216, 255]))).toBe('a.jpeg');
+  });
+
+  it('filters extensions and compares both stem and size', async() => {
+    expect(matchExtension('a.MP4', '.mp4, zip', false)).toBe(true);
+    expect(matchExtension('a.mp4', 'zip，MP4', true)).toBe(false);
+    expect(matchExtension('a', '', false)).toBe(true);
+    const folder = {async *values() {
+      yield {kind: 'file', name: 'Clip.mp4', getFile: async() => ({size: 15})};
+    }} as any;
+    expect(await sameFile(folder, 'clip.mov', 15)).toBe(true);
+    expect(await sameFile(folder, 'clip.mov', 14)).toBe(false);
+    expect(await sameFile(folder, 'other.mp4', 15)).toBe(false);
+  });
+
+  it('promotes a queued file and removes a cancelled pending transfer before allocating a slot', async() => {
+    const queue = new DownloadQueue();
+    const gate = deferredPromise<void>();
+    const first = queue.run(1, () => gate);
+    const controllers = [0, 1, 2].map(() => new AbortController());
+    const order: number[] = [];
+    const pending = controllers.map(({signal}, i) => queue.run(1, async() => order.push(i), 0, signal));
+    queue.first(controllers[2].signal);
+    controllers[1].abort();
+    await expect(pending[1]).rejects.toMatchObject({type: 'DOWNLOAD_CANCELED'});
+    gate.resolve();
+    await Promise.all([first, pending[0], pending[2]]);
+    expect(order).toEqual([2, 0]);
+  });
+
+  it('spaces starts even when two slots are available', async() => {
+    vi.useFakeTimers();
+    try {
+      const queue = new DownloadQueue();
+      const run = vi.fn(async() => 42);
+      const a = queue.run(2, run, 1);
+      const b = queue.run(2, run, 1);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(run).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await Promise.all([a, b])).toEqual([42, 42]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('scales up by file size within the configured cap', () => {
     expect([0, 1, 5, 20, 50].map((n) => parallelism(n * MIB, 16))).toEqual([1, 2, 4, 8, 16]);
     expect(parallelism(50 * MIB, 4)).toBe(4);
@@ -49,7 +162,7 @@ describe('parallel downloads', () => {
     await pause(0);
     expect(requests.map(({limit}) => limit)).toEqual([MIB, MIB, MIB, MIB]);
     for(const index of [3, 2, 1]) await answer(index);
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(6);
     await answer(0);
     expect(requests.map(({offset}) => offset)).toEqual([0, MIB, 2 * MIB, 3 * MIB, 4 * MIB, 5 * MIB]);
     await answer(5);

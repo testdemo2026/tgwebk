@@ -29,7 +29,7 @@ internal static class PortableLauncher {
       string local = Path.Combine(data, "System", "Local");
       string logs = Path.Combine(data, "Logs");
       foreach(string directory in new[] {temp, roaming, local, logs}) Directory.CreateDirectory(directory);
-      var start = new ProcessStartInfo(Path.Combine(root, "app", "TWeb Desktop.exe"));
+      var start = new ProcessStartInfo(Path.Combine(root, "app", "tgwebk.exe"));
       start.UseShellExecute = false;
       start.WorkingDirectory = root;
       start.Arguments = string.Join(" ", Array.ConvertAll(args, Quote));
@@ -46,7 +46,7 @@ internal static class PortableLauncher {
       }
     } catch(Exception error) {
       MessageBox.Show("Please fully extract the application into a writable folder.\n" + error.Message,
-        "TWeb Desktop", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        "tgwebk", MessageBoxButtons.OK, MessageBoxIcon.Error);
       return 1;
     }
   }

@@ -11,7 +11,8 @@ import TransitionSlider from '@components/transition';
 import AppSearchSuper, {SearchSuperMediaType} from '@components/appSearchSuper';
 import {DateData, fillTipDates} from '@helpers/date';
 import {MOUNT_CLASS_TO} from '@config/debug';
-import {AppSettingsTab} from '@components/solidJsTabs';
+import {downloads, forgetDownloads, loadDownloads} from '@lib/files/activeDownloads';
+import {AppDownloadCenterTab, AppSettingsTab} from '@components/solidJsTabs';
 import {AppNewChannelTab} from '@components/solidJsTabs/tabs';
 import {AppContactsTab} from '@components/solidJsTabs/tabs';
 import {AppCallsTab} from '@components/solidJsTabs/tabs';
@@ -185,7 +186,39 @@ export class AppSidebarLeft extends SidebarSlider {
     this.inputSearch = new InputSearch({oldStyle: true, placeholder: Modes.a11y ? 'Search' : undefined});
     if(!Modes.a11y) (this.inputSearch.input as HTMLInputElement).placeholder = ' ';
     const sidebarHeader = this.sidebarEl.querySelector('.item-main .sidebar-header');
-    sidebarHeader.append(this.inputSearch.container);
+    const downloadButton = ButtonIcon('download sidebar-downloads', {ariaLabel: 'Downloads.Center'});
+    const count = createBadge('span', 18, 'primary');
+    downloadButton.append(count);
+    attachClickEvent(downloadButton, () => this.closeTabsBefore(() => this.createTab(AppDownloadCenterTab).open()));
+    sidebarHeader.append(this.inputSearch.container, downloadButton);
+    const [account, setAccount] = createSignal(rootScope.myId);
+    void loadDownloads(account());
+    rootScope.addEventListener('account_switched', () => {
+      for(const task of downloads(account())) {
+        task.pause();
+        task.retry = undefined;
+      }
+      setAccount(rootScope.myId);
+      void loadDownloads(account());
+    });
+    rootScope.addEventListener('logging_out', ({accountNumber}) => {
+      if(!accountNumber || accountNumber === getCurrentAccount()) forgetDownloads(account(), true);
+    });
+    createRoot(() => {
+      let previous = -1;
+      createEffect(() => {
+        const unfinished = downloads(account()).filter((task) => task.phase() !== 'completed');
+        const active = unfinished.filter((task) => task.phase() === 'active');
+        const total = active.reduce((sum, task) => sum + task.progress().total, 0);
+        const done = active.reduce((sum, task) => sum + task.progress().done, 0);
+        if(previous !== unfinished.length) {
+          previous = unfinished.length;
+          setBadgeCount(count, previous);
+        }
+        downloadButton.classList.toggle('is-downloading', !!active.length);
+        downloadButton.style.setProperty('--download-angle', (total ? Math.round(360 * done / total) : 0) + 'deg');
+      });
+    });
 
     this.backBtn = this.sidebarEl.querySelector('.sidebar-back-button') as HTMLButtonElement;
     this.backBtn.setAttribute('aria-label', I18n.format('StarsRating.Back', true));
@@ -375,8 +408,6 @@ export class AppSidebarLeft extends SidebarSlider {
 
       if(isUsingPasscode) sidebarHeader.append(lockButton.element);
       else lockButton.element.remove();
-
-      sidebarHeader.classList.toggle('is-input-the-last-child', !isPremium && !isUsingPasscode);
     };
 
     appImManager.addEventListener('premium_toggle', onPremium);
@@ -806,6 +837,10 @@ export class AppSidebarLeft extends SidebarSlider {
         });
       },
       verify: () => IS_CALL_SUPPORTED || IS_CONFERENCE_CALL_SUPPORTED
+    }, {
+      icon: 'download',
+      text: 'Downloads.Center',
+      onClick: () => closeTabsBefore(() => this.createTab(AppDownloadCenterTab).open())
     }, {
       id: 'settings',
       icon: 'settings',

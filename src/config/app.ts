@@ -35,6 +35,7 @@ const App = {
 
 // * "Telegram WebK 2.2 (681)" - how the app names itself, in the main menu and under Settings
 export function getAppVersionText() {
+  if(import.meta.env.VITE_DESKTOP_VERSION) return `tgwebk ${import.meta.env.VITE_DESKTOP_VERSION}`;
   return `Telegram Web${App.suffix} ${App.version} (${App.build})`;
 }
 

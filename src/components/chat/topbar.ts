@@ -484,6 +484,17 @@ export default class ChatTopbar {
       },
       verify: () => mediaSizes.isMobile
     }, {
+      icon: 'download',
+      text: 'Downloads.Export',
+      onClick: () => {
+        const {managers, peerId} = this;
+        void import('@components/chat/exportJson').then(({default: show}) => {
+          if(this.peerId === peerId) show(managers, peerId);
+        });
+      },
+      verify: () => this.chat.type === ChatType.Chat && !this.chat.threadId && !this.chat.monoforumThreadId &&
+        !this.chat.noForwards && !this.chat.isRestricted
+    }, {
       icon: 'filter',
       text: 'FilterActions',
       onClick: () => {

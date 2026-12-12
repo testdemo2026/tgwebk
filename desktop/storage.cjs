@@ -51,10 +51,12 @@ function downloadPath(directory, name, reserved = new Set()) {
 // Keep grants for this run only. The download writer only creates direct children.
 function downloadFolders() {
   const approved = new Set();
+  let lastDirectory;
   const pending = new Map();
   function allows({filePath, isDirectory}) {
     if(!filePath || !path.isAbsolute(filePath)) return false;
     const file = path.resolve(filePath);
+    if(isDirectory && approved.has(file)) lastDirectory = file;
     return approved.has(file) || (isDirectory === false && approved.has(path.dirname(file)));
   }
 
@@ -65,13 +67,42 @@ function downloadFolders() {
     const folder = path.resolve(filePath);
     if(!pending.has(folder)) {
       pending.set(folder, confirm(folder).then((allowed) => {
-        if(allowed) approved.add(folder);
+        if(allowed) {
+          approved.add(folder);
+          lastDirectory = folder;
+        }
         return allowed;
       }).finally(() => pending.delete(folder)));
     }
     return pending.get(folder);
   }
-  return {allows, request};
+  // Only disclose a path already granted to this window.
+  function selected(name) {
+    if(lastDirectory && path.basename(lastDirectory) === name) return lastDirectory;
+  }
+  return {allows, request, selected};
 }
 
-module.exports = {configureStorage, downloadPath, downloadFolders};
+async function alreadyDownloaded(directory, name, size) {
+  if(typeof name !== 'string' || !Number.isSafeInteger(size) || size <= 0) return false;
+  const {readdir, stat} = require('node:fs/promises');
+  const stem = path.parse(name).name.toLowerCase();
+  for(const entry of await readdir(directory, {withFileTypes: true})) {
+    if(!entry.isFile() || path.parse(entry.name).name.toLowerCase() !== stem) continue;
+    const info = await stat(path.join(directory, entry.name)).catch(() => undefined);
+    if(info?.size === size) return true;
+  }
+  return false;
+}
+
+// Only reveal direct, regular files in an approved folder. Never launch scripts or shortcuts.
+function savedMedia(directory, name, size, open) {
+  if(typeof name !== 'string' || !name || /[\\/:<>"|?*\x00-\x1f\u202a-\u202e\u2066-\u2069]/u.test(name) ||
+    /[. ]$/.test(name) || !Number.isSafeInteger(size) || size <= 0) return;
+  if(open && !/\.(mp4|mkv|webm|mov|m4v|avi|mp3|m4a|wav|flac|ogg|opus|jpeg|jpg|gif|png|webp)$/i.test(name)) return;
+  const file = path.join(directory, name);
+  const info = require('node:fs').lstatSync(file, {throwIfNoEntry: false});
+  if(info?.isFile() && info.size === size) return file;
+}
+
+module.exports = {savedMedia, configureStorage, downloadPath, downloadFolders, alreadyDownloaded};

@@ -39,6 +39,7 @@ import debounce from '@helpers/schedulers/debounce';
 import {AppManager} from '@appManagers/manager';
 import getPhotoMediaInput from '@appManagers/utils/photos/getPhotoMediaInput';
 import parseMarkdown from '@lib/richTextProcessor/parseMarkdown';
+import {exportMessage, type ExportOptions} from '@appManagers/utils/messages/exportChat';
 import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
 import getDialogsPaginationOffsets from '@appManagers/utils/dialogs/getDialogsPaginationOffsets';
 import getReadMaxIdIfUnread from '@appManagers/utils/messages/getReadMaxIdIfUnread';
@@ -15022,6 +15023,24 @@ export class AppMessagesManager extends AppManager {
   /** How many free public post searches are left, and whether this query is one of them */
   public checkSearchPostsFlood(query: string) {
     return this.apiManager.invokeApi('channels.checkSearchPostsFlood', {query});
+  }
+
+  public async getChatExportPage(peerId: PeerId, offsetId: number, options: ExportOptions) {
+    const checkAccess = async() => {
+      if(this.appPeersManager.noForwards(peerId) || await this.appPeersManager.isPeerRestricted(peerId)) {
+        throw new Error('CHAT_FORWARDS_RESTRICTED');
+      }
+    };
+    await checkAccess();
+    const {messages} = await this.requestHistory({peerId, offsetId, limit: 100});
+    await checkAccess();
+    // Page by server IDs, including service and filtered messages. A short page is not the end.
+    const page = messages.filter((message) => message.id > 0 && (!offsetId || message.id < offsetId))
+    .sort((a, b) => b.id - a.id);
+    if(messages.length && !page.length) throw new Error('HISTORY_CURSOR_STALLED');
+    const timeOffset = this.timeManager.getServerTimeOffset();
+    const rows = page.map((message) => exportMessage(message, options, timeOffset)).filter(Boolean);
+    return {rows, next: page[page.length - 1]?.id};
   }
 
   public requestHistory(

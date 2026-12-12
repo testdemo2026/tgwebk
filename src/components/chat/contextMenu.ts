@@ -1433,7 +1433,8 @@ export default class ChatContextMenu {
         ChatContextMenu.onDownloadClick(
           this.message,
           this.contentNoForwards,
-          this.chat.container
+          this.chat.container,
+          this.groupedMessages
         ),
       verify: () => this.richMedia ?
         !this.contentNoForwards :
@@ -2911,18 +2912,26 @@ export default class ChatContextMenu {
     paidMessageInterceptor.confirmRepayRequests([repayRequest], preparedPaymentResult);
   }
 
-  public static onDownloadClick(messages: MyMessage | MyMessage[], noForwards?: boolean, container?: HTMLElement): DownloadBlob | DownloadBlob[] {
-    if(Array.isArray(messages)) {
-      return appDownloadManager.downloadBatch(messages
-      .filter((message) => this.canDownload(message, undefined, noForwards, container))
-      .map((message) => ({media: getMediaFromMessage(message, true)})));
-    }
+  public static onDownloadClick(messages: MyMessage | MyMessage[], noForwards?: boolean, container?: HTMLElement, album?: MyMessage[]): DownloadBlob | DownloadBlob[] {
+    const info = (message: MyMessage) => ({
+      media: getMediaFromMessage(message, true),
+      source: {peerId: message.peerId, mid: message.mid},
+      messageDate: message.date,
+      messagePrefix: message.peerId + '_' + getServerMessageId(message.mid) + '_'
+    });
+    const allowed = (message: MyMessage) => this.canDownload(message, undefined, noForwards, container);
+    if(Array.isArray(messages)) return appDownloadManager.downloadBatch(messages.filter(allowed).map(info));
 
-    if(!this.canDownload(messages, undefined, noForwards, container)) {
+    if(!allowed(messages)) {
       return;
     }
 
-    return appDownloadManager.downloadToDisc({media: getMediaFromMessage(messages, true)});
+    const options = info(messages);
+    if(album?.length > 1) {
+      return appDownloadManager.downloadAlbumItem(options, () => album
+      .filter((item) => item.mid !== messages.mid && allowed(item)).map(info));
+    }
+    return appDownloadManager.downloadToDisc(options);
   };
 
   public static getReactionsMenuPadding(position: 'vertical' | 'horizontal') {

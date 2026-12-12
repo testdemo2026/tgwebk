@@ -6,7 +6,7 @@ function configureWindowClose(window, dialog) {
     requestedClose = false;
     const choice = dialog.showMessageBoxSync(window, {
       type: 'question',
-      title: '退出 TWeb Desktop',
+      title: '退出 tgwebk',
       message: '是否退出程序？',
       detail: '退出会停止正在播放的媒体或通话，尚未完成的操作可能中断。',
       buttons: ['退出', '继续使用'],

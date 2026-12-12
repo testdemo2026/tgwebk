@@ -28,6 +28,7 @@ import type {Progress} from '@lib/appDownloadManager';
 import getDownloadMediaDetails from '@appManagers/utils/download/getDownloadMediaDetails';
 // import networkStats from '@appManagers/networkStats';
 import getDownloadFileNameFromOptions from '@appManagers/utils/download/getDownloadFileNameFromOptions';
+import ResumeParts from '@appManagers/utils/download/resumeParts';
 import DirectoryStorage from '@appManagers/utils/download/directoryStorage';
 import {parallelism, type ParallelDownload} from '@appManagers/utils/download/parallelDownload';
 import StreamWriter from '@lib/files/streamWriter';
@@ -64,6 +65,9 @@ export type DownloadOptions = {
 };
 
 export type DownloadMediaOptions = {
+  source?: {peerId: PeerId, mid: number, index?: number},
+  messageDate?: number,
+  messagePrefix?: string,
   parallel?: ParallelDownload,
   media: Photo.photo | Document.document | WebDocument | InputWebFileLocation,
   thumb?: PhotoSize | Extract<VideoSize, VideoSize.videoSize>,
@@ -485,6 +489,7 @@ export class ApiFileManager extends AppManager {
     queueId,
     checkCancel,
     floodMaxTimeout,
+    downloadPool,
     priority
   }: {
     dcId: DcId,
@@ -495,6 +500,7 @@ export class ApiFileManager extends AppManager {
     queueId?: number,
     checkCancel?: () => void,
     floodMaxTimeout?: number,
+    downloadPool?: number,
     priority?: number
   }) {
     const cb = () => this.invokeApiWithReference({
@@ -507,6 +513,7 @@ export class ApiFileManager extends AppManager {
         }, {
           dcId,
           fileDownload: true,
+          downloadPool,
           floodMaxTimeout
         }) as Promise<MyUploadFile>;
       },
@@ -903,7 +910,7 @@ export class ApiFileManager extends AppManager {
     }
 
     if(downloadStorage) {
-      let downloadFileName = options.fileName; // it's doc file_name
+      let downloadFileName = parallel?.outputName || options.fileName; // it's doc file_name
       if(!downloadFileName) {
         downloadFileName = cacheFileName;
         const ext = MIME_TYPE_EXTENSION_MAP[options.mimeType];
@@ -987,6 +994,11 @@ export class ApiFileManager extends AppManager {
       });
 
       const maxRequests = parallel ? parallelism(size, parallel.threads) : Infinity;
+      const resumable = parallel?.resume && this.rootScope.myId && size > limitPart &&
+        (location._ === 'inputDocumentFileLocation' || location._ === 'inputPhotoFileLocation');
+      const parts = resumable && new ResumeParts(this.getFileStorage(),
+        ['resume-v1', this.rootScope.myId, dcId, location._, location.id, location.thumb_size, size, limitPart, ''].join('_'));
+      if(parts) deferred.then(() => parts.clear(), noop).catch(noop);
 
       const requestPart = (isWebFile ? this.requestWebFilePart : this.requestFilePart).bind(this);
 
@@ -1009,11 +1021,18 @@ export class ApiFileManager extends AppManager {
       let done = 0;
       let _writePromise: CancellablePromise<void> = Promise.resolve(),
         _offset = 0;
+      // Keep the network busy while earlier parts are waiting for ordered writes.
+      // A slow first part can hold at most one extra window of buffered data.
+      let outstanding = 0, buffered = 0;
+      const refill = () => {
+        if(outstanding < maxRequests && outstanding + buffered < 2 * maxRequests) superpuper();
+      };
       const superpuper = async() => {
         if(_offset && _offset >= size) { // * a file of a whole number of parts has nothing past its last one
           return;
         }
 
+        if(parallel) ++outstanding;
         const writeDeferred = deferredPromise<void>();
         const writePromise = _writePromise;
         const offset = _offset;
@@ -1023,11 +1042,15 @@ export class ApiFileManager extends AppManager {
           checkCancel();
 
           const requestPerf = performance.now();
-          const result = await requestPart({
+          const expected = Math.min(limitPart, size - offset);
+          const cached = parts ? await parts.read(offset, expected) : undefined;
+          checkCancel();
+          const result = cached ? undefined : await requestPart({
             dcId,
             location: location as never,
             offset,
             limit: limitPart,
+            downloadPool: parallel?.pool,
             id,
             queueId: options.queueId,
             checkCancel
@@ -1035,9 +1058,14 @@ export class ApiFileManager extends AppManager {
           checkCancel();
           const requestTime = performance.now() - requestPerf;
 
-          const bytes = result.bytes;
-
+          const bytes = cached || result.bytes;
           const byteLength = bytes.byteLength;
+          if(parts) {
+            if(cached) progress.reused = (progress.reused || 0) + byteLength;
+            else if(byteLength === expected) await parts.save(offset, bytes);
+            checkCancel();
+            if(parts.unavailable) progress.resumeUnavailable = true;
+          }
           log('requestPart result', fileName, result);
 
           if(size === 0 && result._ === 'upload.webFile' && result.size > 0) {
@@ -1046,6 +1074,11 @@ export class ApiFileManager extends AppManager {
 
           if(parallel && !isWebFile && size && byteLength !== Math.min(limitPart, size - offset)) {
             throw makeError('DOWNLOAD_SIZE_MISMATCH');
+          }
+          if(parallel) {
+            --outstanding;
+            ++buffered;
+            refill();
           }
           const isFinal = (offset + limitPart) >= size || !byteLength;
           if(byteLength) {
@@ -1092,8 +1125,10 @@ export class ApiFileManager extends AppManager {
           }
 
           writeDeferred.resolve();
-          // Bound both pending requests and parts waiting for a slow earlier write.
-          if(parallel && !isFinal) superpuper();
+          if(parallel) {
+            --buffered;
+            refill();
+          }
 
           if(isFinal) {
             prepared.forEach((item) => {

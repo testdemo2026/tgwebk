@@ -1,9 +1,9 @@
-const {app, BrowserWindow, dialog, net, protocol, session, shell} = require('electron');
+const {app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell} = require('electron');
 const {existsSync, statSync} = require('node:fs');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {assetPath, devUrl} = require('./paths.cjs');
-const {configureStorage, downloadPath, downloadFolders} = require('./storage.cjs');
+const {savedMedia, configureStorage, downloadPath, downloadFolders, alreadyDownloaded} = require('./storage.cjs');
 const configureWindowClose = require('./windowLifecycle.cjs');
 
 let storage;
@@ -64,7 +64,7 @@ async function openExternal(input) {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    title: 'TWeb Desktop',
+    title: 'tgwebk',
     icon: path.join(__dirname, 'assets/icon.ico'),
     width: 1200,
     height: 820,
@@ -72,7 +72,12 @@ function createWindow() {
     minHeight: 560,
     backgroundColor: '#ffffff',
     show: false,
-    webPreferences: {nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, spellcheck: false}
+    webPreferences: {preload: path.join(__dirname, 'downloads-preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, spellcheck: false}
+  });
+  mainWindow.on('page-title-updated', (event, title) => {
+    event.preventDefault();
+    const count = title.match(/^\(\d+\) /)?.[0] || '';
+    mainWindow.setTitle(count + app.getName());
   });
   mainWindow.once('ready-to-show', () => mainWindow.show());
   configureWindowClose(mainWindow, dialog);
@@ -91,7 +96,7 @@ function createWindow() {
   });
   mainWindow.webContents.on('will-attach-webview', (event) => event.preventDefault());
   mainWindow.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
-    if(isMainFrame && code !== -3) dialog.showErrorBox('TWeb Desktop 加载失败', description);
+    if(isMainFrame && code !== -3) dialog.showErrorBox('tgwebk 加载失败', description);
   });
   void mainWindow.loadURL(entry);
 }
@@ -128,12 +133,26 @@ if(!app.requestSingleInstanceLock()) {
     });
     session.defaultSession.setDownloadPath(storage.paths.downloads);
     const reservedDownloads = new Set();
+    // The writer can finish before Chromium commits its temporary file.
+    const receipts = new Map();
     session.defaultSession.on('will-download', (event, item) => {
       try {
         const file = downloadPath(storage.paths.downloads, item.getFilename(), reservedDownloads);
         reservedDownloads.add(file.toLowerCase());
         item.setSavePath(file);
-        item.once('done', () => reservedDownloads.delete(file.toLowerCase()));
+        const url = item.getURL();
+        const key = url.match(/\/d\/(\d+)$/)?.[1] || url;
+        let finish;
+        const receipt = new Promise((resolve) => finish = resolve);
+        receipts.set(key, receipt);
+        item.once('done', (_, status) => {
+          reservedDownloads.delete(file.toLowerCase());
+          const info = status === 'completed' && statSync(file, {throwIfNoEntry: false});
+          finish(info && {name: path.basename(file), size: info.size});
+          setTimeout(() => {
+            if(receipts.get(key) === receipt) receipts.delete(key);
+          }, 60000).unref();
+        });
       } catch(error) {
         event.preventDefault();
         dialog.showErrorBox('无法保存下载', error.message);
@@ -142,6 +161,32 @@ if(!app.requestSingleInstanceLock()) {
     session.defaultSession.on('file-system-access-restricted', (_event, _details, callback) => callback('deny'));
     const allowedPermissions = new Set(['media', 'notifications', 'fullscreen', 'clipboard-sanitized-write']);
     const folders = downloadFolders();
+    const fromApp = (event) => mainWindow && event.sender === mainWindow.webContents &&
+      event.senderFrame === mainWindow.webContents.mainFrame && isAppUrl(event.senderFrame.url);
+    ipcMain.handle('download-saved', async(event, key) => {
+      if(!fromApp(event) || typeof key !== 'string') return;
+      // Tiny cached blobs may still be entering will-download.
+      for(let i = 0; i < 50 && !receipts.has(key); ++i) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return receipts.get(key);
+    });
+    ipcMain.handle('download-show', async(event, name, size, directory, open) => {
+      if(!fromApp(event)) return false;
+      if(directory && (typeof directory !== 'string' || !folders.allows({filePath: directory, isDirectory: true}))) return false;
+      const file = savedMedia(directory || storage.paths.downloads, name, size, open);
+      if(!file) return false;
+      if(open) return !(await shell.openPath(file));
+      shell.showItemInFolder(file);
+      return true;
+    });
+    ipcMain.handle('download-paths', (event) => fromApp(event) && ({
+      destination: storage.paths.downloads,
+      cache: path.join(storage.paths.userData, 'Service Worker', 'CacheStorage')
+    }));
+    ipcMain.handle('download-selected', (event, name) => fromApp(event) && folders.selected(name));
+    ipcMain.handle('download-exists', (event, name, size) =>
+      !!fromApp(event) && alreadyDownloaded(storage.paths.downloads, name, size));
     session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
       if(permission === 'fileSystem') {
         return !!mainWindow && (!webContents || webContents === mainWindow.webContents) &&
@@ -187,7 +232,7 @@ if(!app.requestSingleInstanceLock()) {
       if(BrowserWindow.getAllWindows().length === 0) createWindow();
     });
   }).catch((error) => {
-    dialog.showErrorBox('TWeb Desktop 启动失败', error.message);
+    dialog.showErrorBox('tgwebk 启动失败', error.message);
     app.quit();
   });
   app.on('window-all-closed', () => {

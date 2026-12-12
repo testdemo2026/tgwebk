@@ -1,8 +1,8 @@
 {
-  "name": "tweb-desktop",
-  "version": "0.1.2",
+  "name": "tgwebk",
+  "version": "0.1.3",
   "private": true,
-  "description": "Desktop shell for Telegram Web K",
+  "description": "tgwebk desktop client",
   "author": "tweb desktop contributors",
   "license": "GPL-3.0-only",
   "main": "main.cjs",
@@ -23,9 +23,9 @@
   },
   "build": {
     "appId": "org.tweb.desktop",
-    "productName": "TWeb Desktop",
+    "productName": "tgwebk",
     "directories": {"output": "release"},
-    "files": ["main.cjs", "paths.cjs", "storage.cjs", "windowLifecycle.cjs", "package.json", "assets/icon.ico"],
+    "files": ["main.cjs", "downloads-preload.cjs", "paths.cjs", "storage.cjs", "windowLifecycle.cjs", "package.json", "assets/icon.ico"],
     "extraResources": [
       {"from": "web", "to": "web", "filter": ["**/*", "!**/*.map"]},
       {"from": "../LICENSE", "to": "LICENSE.tweb"}

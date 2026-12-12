@@ -395,7 +395,7 @@ export default async function wrapDocument({
     } else if(isViewable(doc)) {
       download = appDownloadManager.downloadMediaURL({media: doc, queueId});
     } else {
-      download = appDownloadManager.downloadToDisc({media: doc, queueId});
+      download = appDownloadManager.downloadToDisc({media: doc, queueId, source: {peerId: message.peerId, mid: message.mid}});
 
       if(isIpRevealingMimeType(doc.mime_type) || isIpRevealingExtension(ext)) {
         confirmationPopup({

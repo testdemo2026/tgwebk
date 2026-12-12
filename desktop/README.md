@@ -1,4 +1,4 @@
-# TWeb Desktop
+# tgwebk
 
 独立的 Electron 桌面壳。保留上游的 Solid.js、MTProto、存储和构建配置；
 桌面代码、依赖锁文件、便携打包配置都只放在 `desktop/`，无需修改根目录的 package.json。
@@ -25,13 +25,13 @@ npm --prefix desktop start
 npm --prefix desktop run dist
 ```
 
-输出为 `desktop/release/TWeb-Desktop-0.1.2-x64-Folder-Portable.zip`。
-请完整解压 ZIP 到可写目录，再运行根目录 `TWeb Desktop.exe`；不要从压缩软件内直接运行。
+输出为 `desktop/release/tgwebk-0.1.3-x64-Folder-Portable.zip`。
+请完整解压 ZIP 到可写目录，再运行根目录 `tgwebk.exe`；不要从压缩软件内直接运行。
 目录结构：
 
 ```text
-TWeb-Desktop-0.1.2-Portable/
-  TWeb Desktop.exe       # 带原图标的启动器，先设置环境再启动 Electron
+tgwebk-0.1.3-Portable/
+  tgwebk.exe       # 带原图标的启动器，先设置环境再启动 Electron
   app/                   # Electron 和前端资源，运行时无需再解压
   TWeb Desktop Data/     # 登录数据、缓存、Temp、Logs、CrashDumps、System
   Downloads/             # 默认下载位置，同名文件自动编号
@@ -39,17 +39,22 @@ TWeb-Desktop-0.1.2-Portable/
 ```
 
 在「设置 → 下载设置」中打开高速下载后，保存 Telegram 媒体时可选择下载方式。
-默认每个文件最多并行请求 4 个分片，每片 1 MiB，同时下载 2 个文件。实际速度取决于网络和服务器。
+桌面端显示下载和缓存的完整路径。「恢复默认目录」只重置两个目录，不删除已有文件。
+「重置全部下载选项」恢复传输参数、断点续传与文件规则，保留目录和启用状态。
+点击搜索框旁的下载图标，或从主菜单进入「下载管理」。可查看进度、暂停、恢复、调整排队顺序、跳转原消息和定位文件。
+聊天右上角菜单可独立导出 JSON 媒体清单，可选加入无媒体消息、正文及时间。
+默认每个文件最多并行请求 4 个分片，每片 1 MiB，同时下载 2 个文件，每个数据中心最多 8 个连接，启动间隔 0 秒。
+聊天菜单保存的文件默认带会话和消息编号。如需保留原文件名，请关闭该选项。详见[下载设置与 tdl 对照](DOWNLOADS.md)。
 自选目录只用于高速下载。外部缓存不会随便携目录移动或在应用内清除，需自行管理。
 
 后两个数据目录在首次运行时创建。移动应用时一起移动整个文件夹。
 更新时只替换启动器和 app，保留 `TWeb Desktop Data` 和 `Downloads`。
-升级前完全退出新旧程序，建议先备份这两个数据目录。目录名可以保留为旧的 `TWeb-Desktop-Portable`，程序并不依赖版本目录名。
+升级前完全退出新旧程序，建议先备份这两个数据目录。目录名可以保留为旧的 `tgwebk-Portable`，程序并不依赖版本目录名。
 旧单文件便携版的 `TWeb Desktop Data` 可在程序关闭时复制到新启动器旁边沿用。
 不会自动迁移此前 AppData 中的数据，也不会因目录不可写而退回到 AppData。
 启动器使用 Windows 自带 .NET Framework 4.x；构建时使用其 csc.exe 编译。
 `pack` 只生成文件夹，不生成 ZIP。
-为防止将使用过的登录数据打进 ZIP，构建器遇到已有同版本 `release/TWeb-Desktop-<版本>-Portable` 会拒绝覆盖；
+为防止将使用过的登录数据打进 ZIP，构建器遇到已有同版本 `release/tgwebk-<版本>-Portable` 会拒绝覆盖；
 重建前请将其整体移走或改名，妥善保留其中的数据。
 首次打包需要联网下载 Electron 和打包工具。
 当前未配置代码签名证书或应用自动更新；发布版还需要设置品牌、正式 appId 和签名。

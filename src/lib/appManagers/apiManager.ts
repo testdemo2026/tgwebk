@@ -5,6 +5,7 @@
  * https://github.com/zhukov/webogram/blob/master/LICENSE
  */
 
+import clamp from '@helpers/number/clamp';
 import type {UserAuth} from '@appManagers/constants';
 import type {DcAuthKey, DcId, DcServerSalt, InvokeApiOptions, TrueDcId} from '@types';
 import type {MethodDeclMap} from '@layer';
@@ -663,13 +664,16 @@ export class ApiManager extends ApiManagerMethods {
     const networkers = cache[dcId];
     const maxNetworkers = connectionType === 'client' || transportType === 'https' ?
       1 :
-      (this.rootScope.premium ? PREMIUM_FILE_NETWORKERS_COUNT : REGULAR_FILE_NETWORKERS_COUNT);
+      options.fileDownload && options.downloadPool ?
+        clamp(options.downloadPool, 1, 16) :
+        (this.rootScope.premium ? PREMIUM_FILE_NETWORKERS_COUNT : REGULAR_FILE_NETWORKERS_COUNT);
     if(networkers.length) {
       let networker = networkers[0];
       if(maxNetworkers > 1) {
         let onlineRequests = Infinity, onlineNetworker: MTPNetworker;
         let minRequests = Infinity, minNetworker: MTPNetworker;
-        for(const networker of networkers) {
+        for(let i = 0; i < Math.min(maxNetworkers, networkers.length); ++i) {
+          const networker = networkers[i];
           const {activeRequests, isOnline} = networker;
           if(activeRequests < onlineRequests && isOnline) {
             onlineRequests = activeRequests;

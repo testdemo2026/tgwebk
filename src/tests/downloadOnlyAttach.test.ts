@@ -94,19 +94,48 @@ describe('AppDownloadManager.attachToDownloadToDisc', () => {
   it('asks once per selection and only applies the parallel options when chosen', async() => {
     const key = downloadModeKey(rootScope.myId);
     const {manager, managers} = makeManager(async() => undefined);
+    const {defaults} = await import('@lib/files/downloadPreferences');
     const choice = await import('@components/downloadChoice');
     const choose = vi.spyOn(choice, 'chooseDownload');
     try {
       localStorage.setItem(key, '1');
-      choose.mockResolvedValueOnce({threads: 8, tasks: 2, partSize: 524288}).mockResolvedValueOnce(undefined);
-      await Promise.all(manager.downloadBatch([{media: doc}, {media: {...doc, id: '8'}}]));
+      choose.mockResolvedValueOnce({...defaults, threads: 8, tasks: 2, partSize: 524288}).mockResolvedValueOnce(undefined);
+      await Promise.all(manager.downloadBatch([{media: doc, messagePrefix: '25_33_'}, {media: {...doc, id: '8'}}]));
       expect(choose).toHaveBeenCalledOnce();
       expect(managers.apiFileManager.downloadMedia).toHaveBeenCalledTimes(2);
       for(const [options] of managers.apiFileManager.downloadMedia.mock.calls) {
-        expect(options.parallel).toEqual({threads: 8, partSize: 524288});
+        expect(options.parallel).toMatchObject({threads: 8, partSize: 524288, pool: 8});
       }
+      expect(managers.apiFileManager.downloadMedia.mock.calls[0][0].parallel.outputName).toBe('25_33_archive.zip');
       await manager.downloadToDisc({media: {...doc, id: '9'}});
       expect(managers.apiFileManager.downloadMedia.mock.calls[2][0].parallel).toBeUndefined();
+    } finally {
+      localStorage.removeItem(key);
+      choose.mockRestore();
+    }
+  });
+
+  it('prioritises newer messages and only expands albums when chosen', async() => {
+    const key = downloadModeKey(rootScope.myId);
+    const {manager, managers} = makeManager(async() => undefined);
+    const {defaults} = await import('@lib/files/downloadPreferences');
+    const choice = await import('@components/downloadChoice');
+    const choose = vi.spyOn(choice, 'chooseDownload');
+    try {
+      localStorage.setItem(key, '1');
+      const older = {media: doc, messageDate: 5};
+      const newer = {media: {...doc, id: '17'}, messageDate: 6};
+      choose.mockResolvedValueOnce({...defaults, newestFirst: true}).mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({...defaults, group: true});
+      await Promise.all(manager.downloadBatch([older, newer]));
+      expect(managers.apiFileManager.downloadMedia.mock.calls.map(([options]) => options.media.id)).toEqual(['17', '7']);
+      const siblings = vi.fn(() => [older]);
+      await manager.downloadAlbumItem(newer, siblings);
+      expect(siblings).not.toHaveBeenCalled();
+      await manager.downloadAlbumItem(newer, siblings);
+      expect(siblings).toHaveBeenCalledOnce();
+      expect(choose).toHaveBeenCalledTimes(3);
+      expect(managers.apiFileManager.downloadMedia).toHaveBeenCalledTimes(5);
     } finally {
       localStorage.removeItem(key);
       choose.mockRestore();

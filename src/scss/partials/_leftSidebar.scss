@@ -246,6 +246,7 @@
     &.force-hide-search {
       .main-search-sidebar-header {
         .input-search,
+        .sidebar-downloads,
         .sidebar-emoji-status,
         .sidebar-lock-button {
           display: none;
@@ -423,6 +424,33 @@
 
         .is-last {
           inset-inline-start: 2.5rem;
+        }
+      }
+    }
+
+    .sidebar-downloads {
+      flex: 0 0 auto;
+      position: relative;
+
+      .badge {
+        position: absolute;
+        inset-inline-end: -.125rem;
+        top: -.125rem;
+        pointer-events: none;
+        z-index: 1;
+      }
+
+      &.is-downloading {
+        color: var(--primary-color);
+
+        &::after {
+          content: '';
+          position: absolute;
+          inset: .125rem;
+          border-radius: 50%;
+          background: conic-gradient(currentColor var(--download-angle), transparent 0);
+          mask: radial-gradient(closest-side, transparent calc(100% - 2px), black calc(100% - 1px));
+          pointer-events: none;
         }
       }
     }

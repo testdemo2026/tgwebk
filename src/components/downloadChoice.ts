@@ -36,6 +36,14 @@ export async function chooseDownload(user: PeerId, session: ReturnType<typeof ge
   });
 }
 
+export function showResumeStatus(available: boolean) {
+  hotReloadGuard.toastNew({langPackKey: available ? 'Downloads.Resuming' : 'Downloads.ResumeUnavailable'});
+}
+
+export function showSkipped(name: string) {
+  hotReloadGuard.toastNew({langPackKey: 'Downloads.Skipped', langPackArguments: [name]});
+}
+
 export function showSaved(folder: string) {
   hotReloadGuard.toastNew({langPackKey: 'Downloads.Saved', langPackArguments: [folder]});
 }

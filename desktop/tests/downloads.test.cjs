@@ -1,7 +1,8 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const {downloadPath, downloadFolders} = require('../storage.cjs');
+const {statSync} = require('node:fs');
+const {savedMedia, downloadPath, downloadFolders, alreadyDownloaded} = require('../storage.cjs');
 
 test('download names cannot escape Downloads or use Windows device names', () => {
   const root = path.resolve('Downloads');
@@ -20,6 +21,24 @@ test('simultaneous downloads reserve names without overwriting, including casing
   assert.equal(path.basename(downloadPath(root, 'REPORT.txt', reserved)), 'REPORT (1).txt');
 });
 
+test('checks for same stem and size in the default download directory', async() => {
+  const root = path.join(__dirname, 'fixtures');
+  const size = statSync(path.join(root, 'stream.mp4')).size;
+  assert.equal(await alreadyDownloaded(root, 'Stream.mov', size), true);
+  assert.equal(await alreadyDownloaded(root, 'Stream.mov', size + 1), false);
+  assert.equal(await alreadyDownloaded(root, 'new.mp4', size), false);
+});
+
+test('only opens regular media matching the recorded folder, filename and size', () => {
+  const root = path.join(__dirname, 'fixtures');
+  const video = path.join(root, 'stream.mp4');
+  const size = statSync(video).size;
+  assert.equal(savedMedia(root, 'stream.mp4', size, true), video);
+  assert.equal(savedMedia(root, 'stream.mp4', size + 1, false), undefined);
+  assert.equal(savedMedia(root, '../fixtures/stream.mp4', size, true), undefined);
+  assert.equal(savedMedia(__dirname, path.basename(__filename), statSync(__filename).size, true), undefined);
+});
+
 test('folder grants require confirmation, cover direct files only and expire on exit', async() => {
   const folders = downloadFolders();
   const folder = {filePath: path.resolve('test-output'), isDirectory: true};
@@ -35,6 +54,9 @@ test('folder grants require confirmation, cover direct files only and expire on 
   assert.equal(await folders.request(file, confirm), false);
   await Promise.all([folders.request(folder, confirm), folders.request(folder, confirm)]);
   assert.equal(prompts, 1);
+  assert.equal(folders.selected('test-output'), folder.filePath);
+  assert.equal(folders.selected('other'), undefined);
+  assert.equal(downloadFolders().selected('test-output'), undefined);
   assert.equal(folders.allows(folder), true);
   assert.equal(folders.allows(file), true);
   assert.equal(folders.allows({...file, isDirectory: true}), false);

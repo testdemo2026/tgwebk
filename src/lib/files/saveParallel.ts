@@ -1,6 +1,6 @@
 import type {DownloadMediaOptions} from '@appManagers/apiFileManager';
 import getDownloadMediaDetails from '@appManagers/utils/download/getDownloadMediaDetails';
-import type {DownloadPreferences} from '@lib/files/downloadPreferences';
+import {desktopDownloads, type DownloadPreferences} from '@lib/files/downloadPreferences';
 import type {DownloadBlob} from '@lib/appDownloadManager';
 import noop from '@helpers/noop';
 import makeError from '@helpers/makeError';
@@ -9,11 +9,32 @@ import createDownloadAnchor from '@helpers/dom/createDownloadAnchor';
 // Limit whole files separately from the worker's per-DC byte budget.
 export class DownloadQueue {
   private active = 0;
-  private pending: {limit: number, start: () => void}[] = [];
+  private pending: {limit: number, delay: number, start: () => void, signal?: AbortSignal}[] = [];
+  private lastStart = -Infinity;
+  private timer: ReturnType<typeof setTimeout>;
 
-  public async run<T>(limit: number, task: () => Promise<T>) {
-    await new Promise<void>((start) => {
-      this.pending.push({limit, start});
+  public first(signal: AbortSignal) {
+    const index = this.pending.findIndex((entry) => entry.signal === signal);
+    if(index < 0) return;
+    this.pending.unshift(...this.pending.splice(index, 1));
+    this.drain();
+  }
+
+  public async run<T>(limit: number, task: () => Promise<T>, delay = 0, signal?: AbortSignal) {
+    await new Promise<void>((resolve, reject) => {
+      const abort = () => {
+        const index = this.pending.indexOf(entry);
+        if(index >= 0) this.pending.splice(index, 1);
+        reject(makeError('DOWNLOAD_CANCELED'));
+        this.drain();
+      };
+      const entry = {limit, delay, signal, start: () => {
+        signal?.removeEventListener('abort', abort);
+        resolve();
+      }};
+      if(signal?.aborted) return abort();
+      signal?.addEventListener('abort', abort, {once: true});
+      this.pending.push(entry);
       this.drain();
     });
     try {
@@ -25,14 +46,21 @@ export class DownloadQueue {
   }
 
   private drain() {
+    clearTimeout(this.timer);
     while(this.pending.length && this.active < this.pending[0].limit) {
+      const wait = this.lastStart + this.pending[0].delay * 1000 - performance.now();
+      if(wait > 0) {
+        this.timer = setTimeout(() => this.drain(), wait);
+        return;
+      }
+      this.lastStart = performance.now();
       ++this.active;
       this.pending.shift().start();
     }
   }
 }
 
-const queue = new DownloadQueue();
+export const queue = new DownloadQueue();
 
 async function findFile(directory: FileSystemDirectoryHandle, name: string) {
   try {
@@ -62,6 +90,7 @@ async function writeNewFile(directory: FileSystemDirectoryHandle, name: string, 
   const target = await newFile(directory, name);
   try {
     await write(target);
+    return target.name;
   } catch(error) {
     await target.getFile().then(async(file) => {
       if(file.size) return;
@@ -72,18 +101,59 @@ async function writeNewFile(directory: FileSystemDirectoryHandle, name: string, 
   }
 }
 
+export function matchExtension(name: string, list: string, exclude: boolean) {
+  const extensions = list.toLowerCase().split(/[,，\s]+/).map((s) => s.replace(/^\./, '')).filter(Boolean);
+  if(!extensions.length) return true;
+  const dot = name.lastIndexOf('.');
+  return (dot >= 0 && extensions.includes(name.slice(dot + 1).toLowerCase())) !== exclude;
+}
+
+// Only correct known, unambiguous formats. Keep unknown containers and executable names untouched.
+export function correctExtension(name: string, bytes: Uint8Array) {
+  const head = String.fromCharCode(...bytes.subarray(0, 16));
+  let ext: string;
+  if(head.startsWith('\x89PNG\r\n\x1a\n')) ext = 'png';
+  else if(head.startsWith('\xff\xd8\xff')) ext = 'jpg';
+  else if(/^GIF8[79]a/.test(head)) ext = 'gif';
+  else if(head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') ext = 'webp';
+  else if(head.startsWith('%PDF-')) ext = 'pdf';
+  else if(head.startsWith('fLaC')) ext = 'flac';
+  else if(head.startsWith('ftyp', 4) && /^(isom|mp4[12]|avc1)$/.test(head.slice(8, 12))) ext = 'mp4';
+  if(!ext || (ext === 'jpg' && /\.jpeg$/i.test(name)) || (ext === 'mp4' && /\.m4[av]$/i.test(name))) return name;
+  return name.replace(/\.[^.]+$/, '') + '.' + ext;
+}
+
+export async function sameFile(directory: FileSystemDirectoryHandle, name: string, size: number) {
+  if(!size) return false;
+  if(!directory) return desktopDownloads?.exists(name, size);
+  const stem = (s: string) => s.replace(/\.[^.]*$/, '').toLowerCase();
+  const base = stem(name);
+  for await (const handle of directory.values()) {
+    if(handle.kind === 'file' && stem(handle.name) === base && (await handle.getFile()).size === size) return true;
+  }
+  return false;
+}
+
 export function saveParallel(
   options: DownloadMediaOptions,
   prefs: DownloadPreferences,
   fileName: string,
   check: () => void,
   start: (options: DownloadMediaOptions) => DownloadBlob,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  header?: () => Promise<Uint8Array>,
+  saved?: (name: string, url?: string) => void,
+  started?: () => void
 ) {
   return queue.run(prefs.tasks, async() => {
     check();
+    started?.();
     const {cache, destination, threads, partSize} = prefs;
-    const parallel = {threads, partSize};
+    if(prefs.rewrite && header) {
+      fileName = correctExtension(fileName, await header());
+      check();
+    }
+    const parallel = {threads, partSize, pool: prefs.pool, outputName: fileName, resume: prefs.resume};
     if(!cache && !destination) return start({...options, parallel});
 
     const download = (target: FileSystemFileHandle) => {
@@ -91,7 +161,8 @@ export function saveParallel(
       return start({...options, parallel: {...parallel, target, externalCache: !!cache}});
     };
     if(!cache) {
-      await writeNewFile(destination, fileName, download);
+      const actual = await writeNewFile(destination, fileName, download);
+      saved?.(actual);
       return;
     }
 
@@ -104,13 +175,15 @@ export function saveParallel(
     check();
     if(!file || (size && file.size !== size)) throw makeError('DOWNLOAD_SIZE_MISMATCH');
     if(destination) {
-      await writeNewFile(destination, fileName, async(output) => {
+      const actual = await writeNewFile(destination, fileName, async(output) => {
         check();
         await file.stream().pipeTo(await output.createWritable(), {signal});
       });
+      saved?.(actual);
     } else {
       const url = URL.createObjectURL(file);
+      saved?.(fileName, url);
       createDownloadAnchor(url, fileName, () => URL.revokeObjectURL(url));
     }
-  });
+  }, prefs.delay, signal);
 }

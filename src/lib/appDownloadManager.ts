@@ -1,3 +1,6 @@
+import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
+import {offerParallelDownload} from '@lib/files/downloadMode';
+import type {DownloadPreferences} from '@lib/files/downloadPreferences';
 import type {DownloadMediaOptions, DownloadOptions} from '@appManagers/apiFileManager';
 import type {AppMessagesManager} from '@appManagers/appMessagesManager';
 import type {MyDocument} from '@appManagers/appDocsManager';
@@ -452,16 +455,25 @@ export class AppDownloadManager {
     return deferred;
   }
 
-  public downloadToDisc(options: DownloadMediaOptions, justAttach?: boolean) {
+  public downloadBatch(options: DownloadMediaOptions[]) {
+    const choice = options.length && this.chooseDownload();
+    return options.map((item) => this.downloadToDisc(item, false, choice));
+  }
+
+  private chooseDownload() {
+    const user = rootScope.myId;
+    if(!offerParallelDownload(user)) return;
+    const session = getAccountSession();
+    return import('@components/downloadChoice').then(({chooseDownload}) => chooseDownload(user, session));
+  }
+
+  public downloadToDisc(options: DownloadMediaOptions, justAttach?: boolean, choice?: Promise<DownloadPreferences>): DownloadBlob {
     const media = options.media;
     const isDocument = media._ === 'document';
     const isWebFile = isWebFileLocation(media);
     if(!isDocument && !isWebFile && !options.thumb) {
       options.thumb = (media as Photo.photo).sizes.slice().pop() as PhotoSize.photoSize;
     }
-
-    const USE_SW = this.canSaveViaServiceWorker();
-    // const USE_SW = true;
 
     const getOutFileName = () => {
       if(options.fileName) return options.fileName;
@@ -476,16 +488,56 @@ export class AppDownloadManager {
       return name;
     };
 
-    // const {fileName: cacheFileName} = getDownloadMediaDetails(options);
-    // if(justAttach) {
-    //   const promise = this.downloadsToDisc[cacheFileName];
-    //   if(promise) {
-    //     return promise;
-    //   }
-    // }
+    // Only explicit saves of Telegram media. Preloads, mirrored progress and external URLs never prompt.
+    if(!justAttach && (isDocument || media._ === 'photo')) choice ??= this.chooseDownload();
+    if(!choice) return this.saveToDisc(options, getOutFileName, justAttach);
 
-    // const {downloadOptions, fileName} = getDownloadMediaDetails(options);
-    // if(downloadOptions.size && downloadOptions.size > MAX_FILE_SAVE_SIZE) {
+    const session = getAccountSession();
+    const result = deferredPromise<Blob>();
+    const controller = new AbortController();
+    let active: DownloadBlob;
+    result.cancel = () => {
+      controller.abort();
+      active?.cancel?.();
+      result.reject(makeError('DOWNLOAD_CANCELED'));
+    };
+    const check = () => {
+      if(result.isRejected || isSessionLeaving(session)) throw makeError('DOWNLOAD_CANCELED');
+    };
+    const start = (item: DownloadMediaOptions) => {
+      check();
+      active = this.saveToDisc(item, getOutFileName);
+      active.addNotifyListener((progress) => result.notifyAll?.(progress));
+      return active;
+    };
+    bindPromiseToDeferred(choice.then(async(prefs) => {
+      check();
+      if(!prefs) return start(options);
+      const {saveParallel} = await import('@lib/files/saveParallel');
+      const file = await saveParallel(options, prefs, getOutFileName(), check, start, controller.signal);
+      if(prefs.destination) {
+        check();
+        const {showSaved} = await import('@components/downloadChoice');
+        showSaved(prefs.destination.name);
+      }
+      return file;
+    }), result);
+    result.catch((error) => {
+      if(error?.type !== 'DOWNLOAD_CANCELED' && !isSessionLeaving(session)) {
+        import('@components/downloadChoice').then(({showDownloadError}) => showDownloadError());
+      }
+    });
+    return result;
+  }
+
+  private saveToDisc(options: DownloadMediaOptions, getOutFileName: () => string, justAttach?: boolean) {
+    if(options.parallel?.target) {
+      const item = {...options, downloadId: 'directory'};
+      // Joining an existing transfer would leave the newly reserved file empty.
+      if(this.getDownload(getDownloadMediaDetails(item).fileName, 'disc')) throw makeError('DOWNLOAD_CANCELED');
+      return this.downloadMedia(item, 'disc');
+    }
+    const USE_SW = this.canSaveViaServiceWorker();
     let url: string, pingPromise: Promise<any>, iframe: HTMLIFrameElement;
     if(USE_SW) {
       const id = '' + (Math.random() * 0x7FFFFFFF | 0);

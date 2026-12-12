@@ -2913,9 +2913,9 @@ export default class ChatContextMenu {
 
   public static onDownloadClick(messages: MyMessage | MyMessage[], noForwards?: boolean, container?: HTMLElement): DownloadBlob | DownloadBlob[] {
     if(Array.isArray(messages)) {
-      return messages.map((message) => {
-        return this.onDownloadClick(message, noForwards, container) as any;
-      });
+      return appDownloadManager.downloadBatch(messages
+      .filter((message) => this.canDownload(message, undefined, noForwards, container))
+      .map((message) => ({media: getMediaFromMessage(message, true)})));
     }
 
     if(!this.canDownload(messages, undefined, noForwards, container)) {

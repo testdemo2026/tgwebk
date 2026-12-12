@@ -11,6 +11,7 @@ import {ChatType} from '@components/chat/chatType';
 import PaidMessagesInterceptor from '@components/chat/paidMessagesInterceptor';
 import {pickLanguage} from '@components/chat/translation';
 import type CommunityLinkSection from '@components/communities/communityLinkSection';
+import showPeerPopup from '@components/popups/peer';
 import confirmationPopup from '@components/confirmationPopup';
 import type confirmOpenGoogleMaps from '@components/confirmOpenGoogleMaps';
 import {default as createEmojiDropdownButton, useEmojiDropdown} from '@components/emojiDropdownButton';
@@ -122,6 +123,7 @@ export type SolidJSHotReloadGuardContextValue = {
   wrapEmojiText: typeof wrapEmojiText;
   wrapGeo: typeof wrapGeo;
   wrapAdaptiveCustomEmoji: typeof wrapAdaptiveCustomEmoji;
+  showPeerPopup: typeof showPeerPopup;
   confirmationPopup: typeof confirmationPopup;
   confirmOpenGoogleMaps: typeof confirmOpenGoogleMaps;
   PeerProfileAvatars: typeof PeerProfileAvatars;

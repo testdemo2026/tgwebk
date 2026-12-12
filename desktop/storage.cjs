@@ -47,4 +47,31 @@ function downloadPath(directory, name, reserved = new Set()) {
   return file;
 }
 
-module.exports = {configureStorage, downloadPath};
+// Electron calls permission checks without a WebContents for file system handles.
+// Keep grants for this run only. The download writer only creates direct children.
+function downloadFolders() {
+  const approved = new Set();
+  const pending = new Map();
+  function allows({filePath, isDirectory}) {
+    if(!filePath || !path.isAbsolute(filePath)) return false;
+    const file = path.resolve(filePath);
+    return approved.has(file) || (isDirectory === false && approved.has(path.dirname(file)));
+  }
+
+  async function request(details, confirm) {
+    if(allows(details)) return true;
+    const {filePath, isDirectory} = details;
+    if(!isDirectory || !filePath || !path.isAbsolute(filePath)) return false;
+    const folder = path.resolve(filePath);
+    if(!pending.has(folder)) {
+      pending.set(folder, confirm(folder).then((allowed) => {
+        if(allowed) approved.add(folder);
+        return allowed;
+      }).finally(() => pending.delete(folder)));
+    }
+    return pending.get(folder);
+  }
+  return {allows, request};
+}
+
+module.exports = {configureStorage, downloadPath, downloadFolders};

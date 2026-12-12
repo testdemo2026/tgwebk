@@ -19,6 +19,7 @@ export default function getDownloadMediaDetails(options: DownloadMediaOptions) {
     if(options.fileName) downloadOptions.fileName = options.fileName;
   }
 
+  if(options.parallel) downloadOptions.parallel = options.parallel;
   downloadOptions.downloadId = options.downloadId;
   if(options.wallPaper) downloadOptions.wallPaper = true;
 

@@ -9,6 +9,7 @@ vi.mock('@lib/apiManagerProxy', () => ({
   }
 }));
 
+import {downloadModeKey} from '@lib/files/downloadMode';
 import deferredPromise from '@helpers/cancellablePromise';
 import makeError from '@helpers/makeError';
 import {ApiFileManager} from '@appManagers/apiFileManager';
@@ -89,6 +90,28 @@ describe('AppDownloadManager.attachToDownloadToDisc', () => {
     manager.construct(managers as any);
     return {manager, managers};
   }
+
+  it('asks once per selection and only applies the parallel options when chosen', async() => {
+    const key = downloadModeKey(rootScope.myId);
+    const {manager, managers} = makeManager(async() => undefined);
+    const choice = await import('@components/downloadChoice');
+    const choose = vi.spyOn(choice, 'chooseDownload');
+    try {
+      localStorage.setItem(key, '1');
+      choose.mockResolvedValueOnce({threads: 8, tasks: 2, partSize: 524288}).mockResolvedValueOnce(undefined);
+      await Promise.all(manager.downloadBatch([{media: doc}, {media: {...doc, id: '8'}}]));
+      expect(choose).toHaveBeenCalledOnce();
+      expect(managers.apiFileManager.downloadMedia).toHaveBeenCalledTimes(2);
+      for(const [options] of managers.apiFileManager.downloadMedia.mock.calls) {
+        expect(options.parallel).toEqual({threads: 8, partSize: 524288});
+      }
+      await manager.downloadToDisc({media: {...doc, id: '9'}});
+      expect(managers.apiFileManager.downloadMedia.mock.calls[2][0].parallel).toBeUndefined();
+    } finally {
+      localStorage.removeItem(key);
+      choose.mockRestore();
+    }
+  });
 
   const progress = (done: number) => rootScope.dispatchEventSingle('download_progress', {fileName, done, total: 4, offset: 0});
 

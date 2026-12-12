@@ -175,6 +175,14 @@ namespace I18n {
         langPack = await saveLangPack(langPack, false);
       }
 
+      // A pack saved before the download settings shipped lacks the client-only labels.
+      if(!langPack.strings.some(({key}) => key === 'Downloads.Settings')) {
+        const [local] = await importLocalStrings();
+        const labels = /^zh/i.test(langPack.lang_code) ? local.downloadsZh :
+          Object.fromEntries(Object.entries(local.default).filter(([key]) => key.startsWith('Downloads.')));
+        formatLocalStrings(labels, langPack.strings);
+      }
+
       setLangCode(langPack.lang_code);
       applyLangPack(langPack);
       return langPack;
@@ -292,6 +300,7 @@ namespace I18n {
       strings = strings.concat(...[langPack1.strings, langPack2.strings].filter(Boolean));
       if(TEST_LOCAL) pushLocal();
 
+      if(/^zh/i.test(langCode)) formatLocalStrings(localLangPack1.downloadsZh, strings);
       langPack1.strings = strings;
       langPack1.countries = countries;
       langPack1.localVersion = localVersion;

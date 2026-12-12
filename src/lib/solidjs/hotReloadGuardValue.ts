@@ -12,6 +12,7 @@ import {ChatType} from '@components/chat/chatType';
 import PaidMessagesInterceptor from '@components/chat/paidMessagesInterceptor';
 import {pickLanguage} from '@components/chat/translation';
 import CommunityLinkSection from '@components/communities/communityLinkSection';
+import showPeerPopup from '@components/popups/peer';
 import confirmationPopup from '@components/confirmationPopup';
 import confirmOpenGoogleMaps from '@components/confirmOpenGoogleMaps';
 import createEmojiDropdownButton, {useEmojiDropdown} from '@components/emojiDropdownButton';
@@ -122,6 +123,7 @@ registerHotReloadGuard({
   wrapEmojiText,
   wrapGeo,
   wrapAdaptiveCustomEmoji,
+  showPeerPopup,
   confirmationPopup,
   confirmOpenGoogleMaps,
   PeerProfileAvatars,

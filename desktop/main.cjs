@@ -3,7 +3,7 @@ const {existsSync, statSync} = require('node:fs');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {assetPath, devUrl} = require('./paths.cjs');
-const {configureStorage, downloadPath} = require('./storage.cjs');
+const {configureStorage, downloadPath, downloadFolders} = require('./storage.cjs');
 const configureWindowClose = require('./windowLifecycle.cjs');
 
 let storage;
@@ -141,11 +141,35 @@ if(!app.requestSingleInstanceLock()) {
     });
     session.defaultSession.on('file-system-access-restricted', (_event, _details, callback) => callback('deny'));
     const allowedPermissions = new Set(['media', 'notifications', 'fullscreen', 'clipboard-sanitized-write']);
-    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+    const folders = downloadFolders();
+    session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+      if(permission === 'fileSystem') {
+        return !!mainWindow && (!webContents || webContents === mainWindow.webContents) &&
+          isAppUrl(requestingOrigin) && folders.allows(details);
+      }
       return webContents === mainWindow?.webContents && isAppUrl(requestingOrigin) && allowedPermissions.has(permission);
     });
     session.defaultSession.setPermissionRequestHandler(async(webContents, permission, callback, details) => {
-      if(webContents !== mainWindow?.webContents || !details.isMainFrame || !isAppUrl(details.requestingUrl) || !allowedPermissions.has(permission)) {
+      if(!mainWindow || webContents !== mainWindow.webContents || !details.isMainFrame || !isAppUrl(details.requestingUrl)) {
+        callback(false);
+        return;
+      }
+      if(permission === 'fileSystem') {
+        const allowed = await folders.request(details, async(folder) => {
+          const {response} = await dialog.showMessageBox(mainWindow, {
+            type: 'question',
+            message: '允许高速下载在此文件夹中读写文件？',
+            detail: folder,
+            buttons: ['取消', '允许'],
+            defaultId: 0,
+            cancelId: 0
+          });
+          return response === 1;
+        }).catch(() => false);
+        callback(allowed);
+        return;
+      }
+      if(!allowedPermissions.has(permission)) {
         callback(false);
         return;
       }

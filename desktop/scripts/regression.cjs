@@ -55,6 +55,8 @@ const cacheCheck = `async function checkCache() {
   try {
     const page = await electron.firstWindow();
     page.on('dialog', dialog => { void dialog.dismiss().catch(() => {}); });
+    // firstWindow may still point at about:blank while main.cjs starts the initial navigation.
+    await page.waitForURL('tweb://app/', {waitUntil: 'domcontentloaded'});
     await page.goto('tweb://app/__desktop_regression__/index.html');
     await page.addScriptTag({content: helper + mediaHelper + cacheCheck});
     assert.equal(await electron.evaluate(async({net}) => (await net.fetch('https://tweb-media.invalid/no-worker')).status), 503);

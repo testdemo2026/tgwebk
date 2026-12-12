@@ -5,7 +5,10 @@ Keep the app folder beside the launcher. Do not run directly from inside the ZIP
 The launcher requires the Windows .NET Framework 4.x (included in current Windows).
 
 TWeb Desktop Data/ : login data, caches, Temp, Logs, CrashDumps and fallback AppData
-Downloads/         : all application downloads (duplicate names are numbered)
+Downloads/         : default application downloads (duplicate names are numbered)
+
+Fast downloads can use custom folders in Settings > Download Settings.
+External cache files remain outside the portable folder and must be cleared manually.
 
 Keep both directories when moving or updating the application.
 Do not overwrite or delete your data folders when updating the app files.

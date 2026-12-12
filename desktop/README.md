@@ -25,18 +25,22 @@ npm --prefix desktop start
 npm --prefix desktop run dist
 ```
 
-输出为 `desktop/release/TWeb-Desktop-0.1.1-x64-Folder-Portable.zip`。
+输出为 `desktop/release/TWeb-Desktop-0.1.2-x64-Folder-Portable.zip`。
 请完整解压 ZIP 到可写目录，再运行根目录 `TWeb Desktop.exe`；不要从压缩软件内直接运行。
 目录结构：
 
 ```text
-TWeb-Desktop-0.1.1-Portable/
+TWeb-Desktop-0.1.2-Portable/
   TWeb Desktop.exe       # 带原图标的启动器，先设置环境再启动 Electron
   app/                   # Electron 和前端资源，运行时无需再解压
   TWeb Desktop Data/     # 登录数据、缓存、Temp、Logs、CrashDumps、System
-  Downloads/             # 固定下载位置，同名文件自动编号
+  Downloads/             # 默认下载位置，同名文件自动编号
   PORTABLE.txt
 ```
+
+在「设置 → 下载设置」中打开高速下载后，保存 Telegram 媒体时可选择下载方式。
+默认每个文件最多并行请求 4 个分片，每片 1 MiB，同时下载 2 个文件。实际速度取决于网络和服务器。
+自选目录只用于高速下载。外部缓存不会随便携目录移动或在应用内清除，需自行管理。
 
 后两个数据目录在首次运行时创建。移动应用时一起移动整个文件夹。
 更新时只替换启动器和 app，保留 `TWeb Desktop Data` 和 `Downloads`。
@@ -100,7 +104,7 @@ npm --prefix desktop run dev
 - 正式运行通过固定的 `tweb://app/` 安全标准协议加载本地构建，支持 fetch、ServiceWorker 和 SharedWorker，不占用本机 HTTP 端口。
 - Web 资源只有 `desktop/web/`，不把仓库、环境文件、预览登录凭据打进安装包。
 - 启动器在 Electron 进程创建前将 TEMP / TMP / TMPDIR、APPDATA / LOCALAPPDATA 和 Chromium 日志位置改到本目录；程序再次在 ready 前设置 appData、userData、sessionData、temp、logs、crashDumps 和 downloads，以及磁盘缓存、崩溃转储和日志命令行路径。
-- 登录数据和会话缓存保存在 `TWeb Desktop Data/`；下载强制写入 `Downloads/`，不弹另存为对话框，拒绝网页 File System Access 直接访问文件的权限。网页内部的 OPFS、IndexedDB 等仍属于会话数据。
+- 登录数据和会话缓存保存在 `TWeb Desktop Data/`；普通下载写入 `Downloads/`。高速下载可通过系统选择器指定目录，须在主窗口确认读写权限。授权仅在本次运行期间有效，限所选目录及其直接文件。网页内部的 OPFS、IndexedDB 等仍属于会话数据。
 - 正式包只显示外链 URL，不自动启动其他程序，避免外部浏览器产生不可控写入；开发模式仍可确认后打开链接。摄像头、麦克风、通知等权限只接受主窗口主框架的请求。第三方框架不获授权。
 - 以上是应用路径约束，不是 Windows 文件系统沙箱。操作系统、杀毒、驱动和 .NET / Chromium 启动过程可能产生系统管理的记录。没有做全进程文件 I/O 审计，不能承诺“系统盘零写入”；需要绝对隔离时应使用操作系统沙箱或虚拟机。
 - 系统托盘、开机启动、`tg://` 深链、屏幕共享选择器、原生桥接、自动更新均尚未实现。支付弹窗、通话、Mini Apps 需要登录后专项验证。

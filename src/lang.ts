@@ -2710,6 +2710,28 @@ const lang = {
     'other_value': '%1$d Seen'
   },
   // "Close": "Close",
+  'Downloads.Settings': 'Download Settings',
+  'Downloads.Enable': 'Offer fast downloads',
+  'Downloads.Hint': 'Choose normal or fast when saving Telegram media. Fast downloads fetch several parts at once.',
+  'Downloads.Storage': 'Fast download folders',
+  'Downloads.Local': 'Custom cache files stay in the selected folder until you remove them. Anyone with access to the folder can read them.',
+  'Downloads.Unsupported': 'This browser uses its default download folder and Telegram cache. Folder selection requires a supported browser such as desktop Chrome or Edge.',
+  'Downloads.Directory': 'Download folder',
+  'Downloads.Browser': 'Browser default',
+  'Downloads.Cache': 'Cache folder',
+  'Downloads.DefaultCache': 'Default Telegram cache',
+  'Downloads.ResetFolders': 'Restore default folders',
+  'Downloads.Advanced': 'Fast download options',
+  'Downloads.AdvancedHint': 'Small files use fewer requests. Higher limits may not improve speed.',
+  'Downloads.Threads': 'Parallel requests per file',
+  'Downloads.Tasks': 'Simultaneous downloads',
+  'Downloads.PartSize': 'Part size',
+  'Downloads.Choose': 'Choose download method',
+  'Downloads.Normal': 'Normal download',
+  'Downloads.Fast': 'Fast download',
+  'Downloads.Permission': 'Allow folder access or choose the folder again in Download Settings.',
+  'Downloads.Saved': 'Saved to %1$s',
+  'Downloads.Error': 'Download failed. Check your connection, folder access and free space.',
   'DataSettings': 'Data and Storage',
   'GroupsAndChannelsHelp': 'Change who can add you to groups and channels.',
   'SessionsInfo': 'Manage your sessions on all your devices.',
@@ -7003,6 +7025,32 @@ const lang = {
   'UnsavedChangesDescription.Experimental': 'Some settings you have changed apply only after a restart. Restart now?',
 
   'Apply': 'Apply'
+};
+
+// These client-specific strings are not in Telegram's server language packs.
+export const downloadsZh = {
+  'Downloads.Settings': '下载设置',
+  'Downloads.Enable': '启用高速下载',
+  'Downloads.Hint': '保存 Telegram 媒体时，可选择普通下载或高速下载。高速下载会同时请求多个分片。',
+  'Downloads.Storage': '高速下载存储位置',
+  'Downloads.Local': '自定义缓存文件将保留在所选目录中，需手动清理。能访问该目录的人也能读取这些文件。',
+  'Downloads.Unsupported': '当前浏览器使用默认下载目录和 Telegram 缓存。如需选择目录，请使用桌面版 Chrome 或 Edge 等支持此功能的浏览器。',
+  'Downloads.Directory': '下载目录',
+  'Downloads.Browser': '浏览器默认目录',
+  'Downloads.Cache': '缓存目录',
+  'Downloads.DefaultCache': '默认（沿用 Telegram 缓存）',
+  'Downloads.ResetFolders': '恢复默认目录',
+  'Downloads.Advanced': '高速下载选项',
+  'Downloads.AdvancedHint': '小文件会自动减少并发请求。调高上限不一定能提升下载速度。',
+  'Downloads.Threads': '单文件最大并发数',
+  'Downloads.Tasks': '同时下载任务数',
+  'Downloads.PartSize': '分片大小',
+  'Downloads.Choose': '选择下载方式',
+  'Downloads.Normal': '普通下载',
+  'Downloads.Fast': '高速下载',
+  'Downloads.Permission': '请授权访问目录，或在下载设置中重新选择目录。',
+  'Downloads.Saved': '已保存到 %1$s',
+  'Downloads.Error': '下载失败，请检查网络、目录权限和剩余空间。'
 };
 
 export default lang;

@@ -5,7 +5,7 @@ import ServiceMessagePort from '@lib/serviceWorker/serviceMessagePort';
 const mocks = vi.hoisted(() => ({appManagersManager: {} as Record<string, () => unknown>}));
 vi.mock('@appManagers/appManagersManager', () => ({default: mocks.appManagersManager}));
 
-import DownloadStorage from '@lib/files/downloadStorage';
+import DownloadStorage from '@appManagers/utils/download/downloadStorage';
 
 // * A download is written through the service worker of the moment. An update that replaced it took the port with it,
 // * and what the worker had asked of it for no port in particular - the download, its chunks, its end - waited for

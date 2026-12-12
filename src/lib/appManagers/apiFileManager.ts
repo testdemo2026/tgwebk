@@ -28,14 +28,15 @@ import type {Progress} from '@lib/appDownloadManager';
 import getDownloadMediaDetails from '@appManagers/utils/download/getDownloadMediaDetails';
 // import networkStats from '@appManagers/networkStats';
 import getDownloadFileNameFromOptions from '@appManagers/utils/download/getDownloadFileNameFromOptions';
+import DirectoryStorage from '@appManagers/utils/download/directoryStorage';
+import {parallelism, type ParallelDownload} from '@appManagers/utils/download/parallelDownload';
 import StreamWriter from '@lib/files/streamWriter';
 import FileStorage from '@lib/files/fileStorage';
 import {MAX_FILE_SAVE_SIZE} from '@appManagers/constants';
 import throttle from '@helpers/schedulers/throttle';
 import makeError from '@helpers/makeError';
 import readBlobAsUint8Array from '@helpers/blob/readBlobAsUint8Array';
-import DownloadStorage from '@lib/files/downloadStorage';
-import copy from '@helpers/object/copy';
+import DownloadStorage from '@appManagers/utils/download/downloadStorage';
 import {EXTENSION_MIME_TYPE_MAP, MIME_TYPE_EXTENSION_MAP} from '@environment/mimeTypeMap';
 import isWebFileLocation from '@appManagers/utils/webFiles/isWebFileLocation';
 import appManagersManager from '@appManagers/appManagersManager';
@@ -46,6 +47,7 @@ import assumeType from '@helpers/assumeType';
 import pause from '@helpers/schedulers/pause';
 
 export type DownloadOptions = {
+  parallel?: ParallelDownload,
   dcId: DcId,
   location: InputFileLocation | InputWebFileLocation,
   size?: number,
@@ -62,6 +64,7 @@ export type DownloadOptions = {
 };
 
 export type DownloadMediaOptions = {
+  parallel?: ParallelDownload,
   media: Photo.photo | Document.document | WebDocument | InputWebFileLocation,
   thumb?: PhotoSize | Extract<VideoSize, VideoSize.videoSize>,
   fileName?: string
@@ -795,7 +798,8 @@ export class ApiFileManager extends AppManager {
     let size = options.size ?? 0;
     const {dcId, location} = options;
     let {downloadId} = options;
-    if(downloadId && !appManagersManager.getServiceMessagePort()) {
+    const parallel = options.parallel;
+    if(downloadId && !parallel?.target && !appManagersManager.getServiceMessagePort()) {
       log.error('fallback to blob', options);
       downloadId = undefined;
     }
@@ -806,9 +810,11 @@ export class ApiFileManager extends AppManager {
     options.mimeType = convertMethod.mimeType || 'image/jpeg';
 
     const fileName = getDownloadFileNameFromOptions(options);
-    const cacheFileName = downloadId ? getDownloadFileNameFromOptions({...copy(options), downloadId: undefined}) : fileName;
+    const cacheFileName = downloadId ? getDownloadFileNameFromOptions({...options, downloadId: undefined}) : fileName;
     const cacheStorage: FileStorage = this.getFileStorage();
-    const downloadStorage: FileStorage = downloadId ? this.downloadStorage : undefined;
+    const downloadStorage: FileStorage = parallel?.target ?
+      new DirectoryStorage(parallel.target, parallel.externalCache) :
+      downloadId ? this.downloadStorage : undefined;
     let deferred: DownloadPromise = downloadId ? undefined : this.downloadPromises[fileName];
 
     log('start', fileName, options, size);
@@ -858,7 +864,7 @@ export class ApiFileManager extends AppManager {
     const id = this.tempId++;
     const limitPart = isLocalWebFile ?
       size :
-      options.limitPart || this.getLimitPart(size, false);
+      (parallel && size && !isWebFile && parallel.partSize) || options.limitPart || this.getLimitPart(size, false);
 
     let getFile: FileStorage['getFile'] = cacheStorage.getFile.bind(cacheStorage);
 
@@ -891,7 +897,7 @@ export class ApiFileManager extends AppManager {
       prepared.push(item);
     };
 
-    if(cacheStorage && (!downloadStorage || possibleSize <= MAX_FILE_SAVE_SIZE)) {
+    if(cacheStorage && !parallel?.externalCache && (!downloadStorage || possibleSize <= MAX_FILE_SAVE_SIZE)) {
       cachePrepared = cacheStorage.prepareWriting(cacheFileName, possibleSize, options.mimeType)
       attach(cachePrepared, cacheFileName);
     }
@@ -971,7 +977,7 @@ export class ApiFileManager extends AppManager {
         cachePrepared.deferred.resolve(blob);
       }
     }).catch(async(err: ApiError) => {
-      if(options.onlyCache) {
+      if(options.onlyCache || (parallel?.target && downloadPrepared.writer)) {
         errorHandler(null, err);
         return;
       }
@@ -980,7 +986,7 @@ export class ApiFileManager extends AppManager {
         p.writer = p.getWriter();
       });
 
-      const maxRequests = Infinity;
+      const maxRequests = parallel ? parallelism(size, parallel.threads) : Infinity;
 
       const requestPart = (isWebFile ? this.requestWebFilePart : this.requestFilePart).bind(this);
 
@@ -1038,6 +1044,9 @@ export class ApiFileManager extends AppManager {
             size = result.size;
           }
 
+          if(parallel && !isWebFile && size && byteLength !== Math.min(limitPart, size - offset)) {
+            throw makeError('DOWNLOAD_SIZE_MISMATCH');
+          }
           const isFinal = (offset + limitPart) >= size || !byteLength;
           if(byteLength) {
             done += byteLength;
@@ -1045,7 +1054,7 @@ export class ApiFileManager extends AppManager {
             if(isFinal) {
               dispatchProgress();
             } else {
-              superpuper();
+              if(!parallel) superpuper();
               throttledDispatchProgress();
             }
           }
@@ -1083,6 +1092,8 @@ export class ApiFileManager extends AppManager {
           }
 
           writeDeferred.resolve();
+          // Bound both pending requests and parts waiting for a slow earlier write.
+          if(parallel && !isFinal) superpuper();
 
           if(isFinal) {
             prepared.forEach((item) => {
@@ -1140,6 +1151,7 @@ export class ApiFileManager extends AppManager {
     const {fileName, downloadOptions} = getDownloadMediaDetails(options);
 
     let promise = this.getDownload(fileName);
+    if(promise && options.parallel?.target) return Promise.reject(makeError('DOWNLOAD_CANCELED'));
     if(!promise) {
       if(options.onlyAttach) {
         return Promise.reject(makeError('NO_ENTRY_FOUND'));

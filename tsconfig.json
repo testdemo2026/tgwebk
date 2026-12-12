@@ -105,6 +105,12 @@
   },
   "exclude": [
     "node_modules",
+    /* Desktop outputs contain bundled copies of this app. Electron's main process
+       also augments the DOM with <webview>, which is absent from the web client. */
+    "desktop/release",
+    "desktop/web",
+    "desktop/node_modules",
+    "desktop/**/*.cjs",
     ".claude",
     "public",
     "dist",

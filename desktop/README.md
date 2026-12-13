@@ -25,12 +25,12 @@ npm --prefix desktop start
 npm --prefix desktop run dist
 ```
 
-输出为 `desktop/release/tgwebk-0.1.3-x64-Folder-Portable.zip`。
+输出为 `desktop/release/tgwebk-0.1.4-x64-Folder-Portable.zip`。
 请完整解压 ZIP 到可写目录，再运行根目录 `tgwebk.exe`；不要从压缩软件内直接运行。
 目录结构：
 
 ```text
-tgwebk-0.1.3-Portable/
+tgwebk-0.1.4-Portable/
   tgwebk.exe       # 带原图标的启动器，先设置环境再启动 Electron
   app/                   # Electron 和前端资源，运行时无需再解压
   TWeb Desktop Data/     # 登录数据、缓存、Temp、Logs、CrashDumps、System

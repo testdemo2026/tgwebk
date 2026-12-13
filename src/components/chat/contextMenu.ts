@@ -49,6 +49,7 @@ import wrapEmojiText, {wrapEmojiTextWithEntities} from '@lib/richTextProcessor/w
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import showStickersPopup from '@components/popups/stickers';
 import getMediaFromMessage from '@appManagers/utils/messages/getMediaFromMessage';
+import getMessageDownloadOptions from '@appManagers/utils/download/getMessageDownloadOptions';
 import canSaveMessageMedia from '@appManagers/utils/messages/canSaveMessageMedia';
 import {addToProfileMusic, getSavedMusicDocument, removeFromProfileMusic} from '@components/savedMusicActions';
 import getGroupedText from '@appManagers/utils/messages/getGroupedText';
@@ -2913,23 +2914,17 @@ export default class ChatContextMenu {
   }
 
   public static onDownloadClick(messages: MyMessage | MyMessage[], noForwards?: boolean, container?: HTMLElement, album?: MyMessage[]): DownloadBlob | DownloadBlob[] {
-    const info = (message: MyMessage) => ({
-      media: getMediaFromMessage(message, true),
-      source: {peerId: message.peerId, mid: message.mid},
-      messageDate: message.date,
-      messagePrefix: message.peerId + '_' + getServerMessageId(message.mid) + '_'
-    });
     const allowed = (message: MyMessage) => this.canDownload(message, undefined, noForwards, container);
-    if(Array.isArray(messages)) return appDownloadManager.downloadBatch(messages.filter(allowed).map(info));
+    if(Array.isArray(messages)) return appDownloadManager.downloadBatch(messages.filter(allowed).map(getMessageDownloadOptions));
 
     if(!allowed(messages)) {
       return;
     }
 
-    const options = info(messages);
+    const options = getMessageDownloadOptions(messages);
     if(album?.length > 1) {
       return appDownloadManager.downloadAlbumItem(options, () => album
-      .filter((item) => item.mid !== messages.mid && allowed(item)).map(info));
+      .filter((item) => item.mid !== messages.mid && allowed(item)).map(getMessageDownloadOptions));
     }
     return appDownloadManager.downloadToDisc(options);
   };

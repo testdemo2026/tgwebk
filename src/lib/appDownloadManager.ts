@@ -469,8 +469,8 @@ export class AppDownloadManager {
     return this.downloadToDisc(item, false, choice);
   }
 
-  public downloadBatch(options: DownloadMediaOptions[]) {
-    const choice = options.length && this.chooseDownload();
+  public downloadBatch(options: DownloadMediaOptions[], confirmed?: DownloadPreferences) {
+    const choice = confirmed ? Promise.resolve(confirmed) : options.length && this.chooseDownload();
     if(!choice) return options.map((item) => this.downloadToDisc(item));
     const choices = options.map(() => deferredPromise<DownloadPreferences>());
     choice.then((prefs) => {

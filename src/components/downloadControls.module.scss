@@ -1,0 +1,40 @@
+.select:global(.row) {
+  min-width: 0;
+  padding-inline: .625rem;
+  margin: 0;
+
+  :global(.row-title) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .375rem;
+    color: var(--primary-color);
+  }
+}
+
+.field:global(.input-field) {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+
+  input[type=number] {
+    appearance: textfield;
+
+    &::-webkit-inner-spin-button, &::-webkit-outer-spin-button {
+      appearance: none;
+    }
+  }
+}
+
+.action:global(.btn-transparent) {
+  width: auto;
+  height: 2.5rem;
+  padding-inline: .625rem;
+  font-size: var(--font-size-14);
+  font-weight: var(--font-weight-bold);
+
+  &:disabled {
+    opacity: .45;
+    pointer-events: none;
+  }
+}

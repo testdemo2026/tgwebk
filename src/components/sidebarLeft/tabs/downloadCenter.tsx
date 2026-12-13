@@ -1,10 +1,12 @@
-import {createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
+import {batch, createEffect, createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import Section from '@components/section';
+import CheckboxFieldTsx from '@components/checkboxFieldTsx';
+import {DownloadButton} from '@components/downloadControls';
 import Row from '@components/rowTsx';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
-import {downloads, forgetDownloads, loadDownloads, type DownloadTask} from '@lib/files/activeDownloads';
+import {cancelDownloads, downloads, forgetDownloads, loadDownloads, type DownloadTask} from '@lib/files/activeDownloads';
 import {desktopDownloads, readPreferences, requestAccess} from '@lib/files/downloadPreferences';
 import appDownloadManager from '@lib/appDownloadManager';
 import {getMediaFromMessageOrRich} from '@appManagers/utils/messages/getMediaFromMessage';
@@ -14,6 +16,7 @@ import {i18n, type LangPackKey} from '@lib/langPack';
 import formatBytes from '@helpers/formatBytes';
 import toHHMMSS from '@helpers/string/toHHMMSS';
 import styles from '@components/sidebarLeft/tabs/downloadCenter.module.scss';
+import DownloadImport from '@components/sidebarLeft/tabs/downloadImport';
 
 const labels = {
   waiting: 'Downloads.Queued', active: 'Downloads.Active', paused: 'Downloads.Paused',
@@ -21,12 +24,19 @@ const labels = {
 } as const;
 
 function Action(props: {label: LangPackKey, run: () => void}) {
-  return <button type="button" class={styles.action} onClick={() => props.run()}>{i18n(props.label)}</button>;
+  return (
+    <DownloadButton
+      danger={['Downloads.CancelAll', 'Downloads.CancelTask', 'Downloads.CancelSelected'].includes(props.label)}
+      onClick={() => props.run()}
+    >
+      {i18n(props.label)}
+    </DownloadButton>
+  );
 }
 
 export default function DownloadCenter() {
   const [tab] = useSuperTab();
-  const {toastNew, appImManager, tabs} = useHotReloadGuard();
+  const {toastNew, appImManager, tabs, showPeerPopup} = useHotReloadGuard();
   const user = rootScope.myId;
   const session = getAccountSession();
   void loadDownloads(user);
@@ -35,6 +45,44 @@ export default function DownloadCenter() {
   const waiting = createMemo(() => all().filter((task) => task.phase() !== 'active' && task.phase() !== 'completed'));
   const completed = createMemo(() => all().filter((task) => task.phase() === 'completed').reverse());
   const [now, setNow] = createSignal(performance.now());
+  const [manifest, setManifest] = createSignal<File>();
+  const [invalid, setInvalid] = createSignal(false);
+  const [dragging, setDragging] = createSignal(false);
+  const [selected, setSelected] = createSignal(new Set<DownloadTask>());
+  const unfinished = createMemo(() => all().filter((task) => task.phase() !== 'completed'));
+  const marked = createMemo(() => unfinished().filter((task) => selected().has(task)));
+  createEffect(() => {
+    if(marked().length !== selected().size) setSelected(new Set(marked()));
+  });
+  const retryable = (task: DownloadTask) => !!(task.retry || task.data.source);
+  const running = (task: DownloadTask) => task.phase() === 'active' || task.phase() === 'waiting';
+  function cancel(tasks: DownloadTask[]) {
+    showPeerPopup('popup-confirmation', {
+      titleLangKey: 'Downloads.CancelConfirm',
+      descriptionLangKey: 'Downloads.CancelHint',
+      descriptionLangArgs: [String(tasks.length)],
+      buttons: [{
+        langKey: 'Downloads.CancelTask',
+        isDanger: true,
+        callback: () => {
+          if(isSessionLeaving(session)) return;
+          batch(() => {
+            cancelDownloads(user, tasks);
+            setSelected(new Set<DownloadTask>());
+          });
+        }
+      }, {langKey: 'Cancel', isCancel: true}]
+    });
+  }
+  function accept(files: FileList) {
+    if(files?.length !== 1 || !/\.json$/i.test(files[0].name)) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    setManifest(files[0]);
+  }
+  let input: HTMLInputElement;
   const timer = setInterval(() => setNow(performance.now()), 1000);
   onCleanup(() => clearInterval(timer));
 
@@ -95,7 +143,19 @@ export default function DownloadCenter() {
     const source = data.source;
     return (
       <article class={styles.entry}>
-        <bdi class={styles.name}>{data.name}</bdi>
+        <Show when={!done()} fallback={<bdi class={styles.name}>{data.name}</bdi>}>
+          <Row class={styles.task}>
+            <Row.CheckboxField>
+              <CheckboxFieldTsx checked={selected().has(task)} onChange={(checked) => {
+                const next = new Set(selected());
+                if(checked) next.add(task);
+                else next.delete(task);
+                setSelected(next);
+              }} />
+            </Row.CheckboxField>
+            <Row.Title><bdi>{data.name}</bdi></Row.Title>
+          </Row>
+        </Show>
         <div class={styles.detail}>
           {i18n(data.fast ? 'Downloads.Fast' : 'Downloads.Normal')} · {i18n(labels[phase()])}
         </div>
@@ -143,20 +203,74 @@ export default function DownloadCenter() {
   return (
     <>
       <Section>
-        <Row clickable={() => tab.slider.createTab(tabs.AppDownloadsTab).open()}>
-          <Row.Title>{i18n('Downloads.Settings')}</Row.Title>
-        </Row>
-        <Show when={!all().length}>
+        <Show when={!manifest()}>
+          <div class={styles.drop} data-download-drop="" data-dragging={dragging()}
+            on:dragenter={(e) => e.stopPropagation()}
+            on:dragover={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = 'copy';
+              setDragging(true);
+            }}
+            on:dragleave={(e) => {
+              e.stopPropagation();
+              if(!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
+            }}
+            on:drop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setDragging(false);
+              accept(e.dataTransfer.files);
+            }}
+          >
+            <input hidden ref={input} type="file" accept=".json" onChange={() => {
+              if(input.files?.length) accept(input.files);
+              input.value = '';
+            }} />
+            <Row clickable={() => input.click()} tabIndex={0}>
+              <Row.Icon icon="document" />
+              <Row.Title>{i18n('Downloads.Import')}</Row.Title>
+              <Row.Subtitle>{i18n('Downloads.Drop')}</Row.Subtitle>
+            </Row>
+          </div>
+          <Show when={invalid()}>
+            <div class={styles.entry} role="alert">{i18n('Downloads.InvalidDrop')}</div>
+          </Show>
+          <Row clickable={() => tab.slider.createTab(tabs.AppDownloadsTab).open()}>
+            <Row.Icon icon="settings" />
+            <Row.Title>{i18n('Downloads.Settings')}</Row.Title>
+          </Row>
+        </Show>
+        <Show when={manifest()} keyed>
+          {(file) => <DownloadImport file={file} close={() => setManifest(undefined)} />}
+        </Show>
+        <Show when={!manifest() && !all().length}>
           <div class={styles.entry}>{i18n('Downloads.Empty')}</div>
         </Show>
-        <div class={styles.actions}>
-          <Show when={active().length || waiting().some((task) => task.phase() === 'waiting')}>
-            <Action label="Downloads.PauseAll" run={() => all().forEach((task) => task.pause())} />
+        <Show when={unfinished().length}>
+          <div class={styles.actions}>
+            <Show when={unfinished().some(running)}>
+              <Action label="Downloads.PauseAll" run={() => batch(() => unfinished().forEach((task) => task.pause()))} />
+            </Show>
+            <Show when={waiting().some((task) => !running(task) && retryable(task))}>
+              <Action label="Downloads.ResumeAll" run={() => waiting().forEach(resume)} />
+            </Show>
+            <Show when={waiting().some((task) => task.phase() === 'failed' && retryable(task))}>
+              <Action label="Downloads.RetryFailed" run={() => waiting().filter((task) => task.phase() === 'failed').forEach(resume)} />
+            </Show>
+            <Action label="Downloads.CancelAll" run={() => cancel(unfinished())} />
+          </div>
+          <Show when={marked().length}>
+            <div class={styles.actions}>
+              <span>{i18n('Downloads.Marked', [String(marked().length)])}</span>
+              <Show when={marked().some(running)}>
+                <Action label="Downloads.PauseSelected" run={() => batch(() => marked().forEach((task) => task.pause()))} />
+              </Show>
+              <Action label="Downloads.CancelSelected" run={() => cancel(marked())} />
+              <Action label="Downloads.Deselect" run={() => setSelected(new Set<DownloadTask>())} />
+            </div>
           </Show>
-          <Show when={waiting().some((task) => task.phase() !== 'waiting' && (task.retry || task.data.source))}>
-            <Action label="Downloads.ResumeAll" run={() => waiting().forEach(resume)} />
-          </Show>
-        </div>
+        </Show>
       </Section>
       <Show when={active().length}>
         <Section name="Downloads.Active">

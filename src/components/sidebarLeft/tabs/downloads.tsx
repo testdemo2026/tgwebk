@@ -5,16 +5,14 @@ import {InputFieldTsx} from '@components/inputFieldTsx';
 import Row from '@components/rowTsx';
 import Section from '@components/section';
 import {i18n, type LangPackKey} from '@lib/langPack';
-import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {downloadModeKey, offerParallelDownload} from '@lib/files/downloadMode';
-import {defaults, desktopDownloads, type DownloadPaths, pickDirectory, readPreferences, savePreferences, tuning, type DownloadPreferences} from '@lib/files/downloadPreferences';
+import {chooseFolder, defaults, desktopDownloads, type DownloadPaths, pickDirectory, readPreferences, savePreferences, tuning, type DownloadPreferences} from '@lib/files/downloadPreferences';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 import rootScope from '@lib/rootScope';
 import formatBytes from '@helpers/formatBytes';
 
 export default function Downloads() {
-  const {toastNew, tabs} = useHotReloadGuard();
-  const context = useSuperTab();
+  const {toastNew} = useHotReloadGuard();
   const user = rootScope.myId;
   const [enabled, setEnabled] = createSignal(offerParallelDownload(user));
   const [prefs, setPrefs] = createSignal<DownloadPreferences>();
@@ -46,10 +44,7 @@ export default function Downloads() {
 
   async function choose(key: 'destination' | 'cache') {
     try {
-      const handle = await pickDirectory({mode: 'readwrite', id: key});
-      const path = await desktopDownloads?.selected(handle.name);
-      update(key === 'cache' ? {cache: handle, cachePath: path, cacheId: crypto.randomUUID()} :
-        {destination: handle, destinationPath: path});
+      update(await chooseFolder(key));
     } catch(error) {
       if(!(error instanceof DOMException) || error.name !== 'AbortError') toastNew({langPackKey: 'Downloads.Permission'});
     }
@@ -116,11 +111,6 @@ export default function Downloads() {
             <CheckboxFieldTsx toggle checked={enabled()} onChange={toggle} disabled={!prefs() && !enabled()} />
           </Row.CheckboxFieldToggle>
           <Row.Title>{i18n('Downloads.Enable')}</Row.Title>
-        </Row>
-      </Section>
-      <Section>
-        <Row clickable={() => context[0].slider.createTab(tabs.AppDownloadCenterTab).open()}>
-          <Row.Title>{i18n('Downloads.Center')}</Row.Title>
         </Row>
       </Section>
       <Show when={prefs()}>

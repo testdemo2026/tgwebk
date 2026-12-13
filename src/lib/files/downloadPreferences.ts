@@ -65,6 +65,13 @@ export const pickDirectory = (window as Window & {
   showDirectoryPicker?: (options: {mode: 'readwrite', id: string}) => Promise<FileSystemDirectoryHandle>
 }).showDirectoryPicker?.bind(window);
 
+export async function chooseFolder(key: keyof DownloadPaths) {
+  const handle = await pickDirectory({mode: 'readwrite', id: key});
+  const path = await desktopDownloads?.selected(handle.name);
+  return key === 'cache' ? {cache: handle, cachePath: path, cacheId: crypto.randomUUID()} :
+    {destination: handle, destinationPath: path};
+}
+
 export async function requestAccess(prefs: DownloadPreferences) {
   for(const directory of [prefs.destination, prefs.cache]) {
     if(!directory) continue;

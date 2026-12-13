@@ -56,6 +56,14 @@ function persist(user: PeerId, delay = 0) {
   }, delay));
 }
 
+export function cancelDownloads(user: PeerId, selection: DownloadTask[]) {
+  // A transfer may have completed while the confirmation was open.
+  const cancelled = new Set(selection.filter((task) => task.user === user && task.phase() !== 'completed'));
+  for(const task of cancelled) task.pause();
+  setTasks((list) => list.filter((task) => !cancelled.has(task)));
+  persist(user);
+}
+
 export function forgetDownloads(user: PeerId, logout = false) {
   if(logout) {
     downloads(user).forEach((task) => task.pause());

@@ -175,8 +175,8 @@ namespace I18n {
         langPack = await saveLangPack(langPack, false);
       }
 
-      // A pack saved before the download settings shipped lacks the client-only labels.
-      if(!langPack.strings.some(({key}) => key === 'Downloads.Center')) {
+      // Older cached packs lack the latest client-only download labels.
+      if(!langPack.strings.some(({key}) => key === 'Downloads.LargerMB')) {
         const [local] = await importLocalStrings();
         const labels = /^zh/i.test(langPack.lang_code) ? local.downloadsZh :
           Object.fromEntries(Object.entries(local.default).filter(([key]) => key.startsWith('Downloads.')));

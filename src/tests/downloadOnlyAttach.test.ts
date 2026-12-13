@@ -109,6 +109,9 @@ describe('AppDownloadManager.attachToDownloadToDisc', () => {
       expect(managers.apiFileManager.downloadMedia.mock.calls[0][0].parallel.outputName).toBe('25_33_archive.zip');
       await manager.downloadToDisc({media: {...doc, id: '9'}});
       expect(managers.apiFileManager.downloadMedia.mock.calls[2][0].parallel).toBeUndefined();
+      await Promise.all(manager.downloadBatch([{media: {...doc, id: '10'}}], defaults));
+      expect(choose).toHaveBeenCalledTimes(2);
+      expect(managers.apiFileManager.downloadMedia.mock.calls[3][0].parallel.threads).toBe(defaults.threads);
     } finally {
       localStorage.removeItem(key);
       choose.mockRestore();

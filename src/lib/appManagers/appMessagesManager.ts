@@ -40,6 +40,8 @@ import {AppManager} from '@appManagers/manager';
 import getPhotoMediaInput from '@appManagers/utils/photos/getPhotoMediaInput';
 import parseMarkdown from '@lib/richTextProcessor/parseMarkdown';
 import {exportMessage, type ExportOptions} from '@appManagers/utils/messages/exportChat';
+import getMessageDownloadOptions from '@appManagers/utils/download/getMessageDownloadOptions';
+import canSaveMessageMedia from '@appManagers/utils/messages/canSaveMessageMedia';
 import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
 import getDialogsPaginationOffsets from '@appManagers/utils/dialogs/getDialogsPaginationOffsets';
 import getReadMaxIdIfUnread from '@appManagers/utils/messages/getReadMaxIdIfUnread';
@@ -15025,22 +15027,41 @@ export class AppMessagesManager extends AppManager {
     return this.apiManager.invokeApi('channels.checkSearchPostsFlood', {query});
   }
 
+  private async checkChatExportAccess(peerId: PeerId) {
+    if(this.appPeersManager.noForwards(peerId) || await this.appPeersManager.isPeerRestricted(peerId)) {
+      throw new Error('CHAT_FORWARDS_RESTRICTED');
+    }
+  }
+
+  public async getChatImportPage(peerId: PeerId, ids: number[]) {
+    await this.checkChatExportAccess(peerId);
+    const result = await this.requestMessagesById(peerId, ids.map((id) => ({_: 'inputMessageID', id})));
+    if(result._ === 'messages.messagesNotModified') return [];
+    this.saveApiResult(result);
+    await this.checkChatExportAccess(peerId);
+    // Non-channel IDs share an account-wide namespace. Only accept an exact peer match.
+    return result.messages.flatMap((message) => {
+      if(message?._ !== 'message' || message.peerId !== peerId || !canSaveMessageMedia(message)) return [];
+      const row = exportMessage(message, {mediaOnly: true, withContent: false}, 0);
+      if(!row) return [];
+      return [{id: row.id, file: row.file, ...getMessageDownloadOptions(message)}];
+    });
+  }
+
   public async getChatExportPage(peerId: PeerId, offsetId: number, options: ExportOptions) {
-    const checkAccess = async() => {
-      if(this.appPeersManager.noForwards(peerId) || await this.appPeersManager.isPeerRestricted(peerId)) {
-        throw new Error('CHAT_FORWARDS_RESTRICTED');
-      }
-    };
-    await checkAccess();
+    await this.checkChatExportAccess(peerId);
     const {messages} = await this.requestHistory({peerId, offsetId, limit: 100});
-    await checkAccess();
+    await this.checkChatExportAccess(peerId);
     // Page by server IDs, including service and filtered messages. A short page is not the end.
     const page = messages.filter((message) => message.id > 0 && (!offsetId || message.id < offsetId))
     .sort((a, b) => b.id - a.id);
     if(messages.length && !page.length) throw new Error('HISTORY_CURSOR_STALLED');
     const timeOffset = this.timeManager.getServerTimeOffset();
-    const rows = page.map((message) => exportMessage(message, options, timeOffset)).filter(Boolean);
-    return {rows, next: page[page.length - 1]?.id};
+    const files: Record<number, {id: string, size: number}> = {};
+    const rows = page.map((message) => exportMessage(message, options, timeOffset, (id, size) => {
+      files[message.id] = {id, size};
+    })).filter(Boolean);
+    return {rows, files, next: page[page.length - 1]?.id};
   }
 
   public requestHistory(
@@ -15352,6 +15373,14 @@ export class AppMessagesManager extends AppManager {
     if(queued?.size) this.needSingleMessages.set(peerId, queued);
   }
 
+  private requestMessagesById(peerId: PeerId, id: InputMessage[]) {
+    return this.appPeersManager.isChannel(peerId) ?
+      this.apiManager.invokeApiSingle('channels.getMessages', {
+        channel: this.appChatsManager.getChannelInput(peerId.toChatId()), id
+      }) :
+      this.apiManager.invokeApiSingle('messages.getMessages', {id});
+  }
+
   public fetchSingleMessages() {
     if(this.fetchSingleMessagesPromise) return this.fetchSingleMessagesPromise;
 
@@ -15376,18 +15405,8 @@ export class AppMessagesManager extends AppManager {
           };
         });
 
-        let promise: Promise<MethodDeclMap['channels.getMessages']['res'] | MethodDeclMap['messages.getMessages']['res']>;
         const channelId = this.appPeersManager.isChannel(peerId) ? peerId.toChatId() : undefined;
-        if(channelId) {
-          promise = this.apiManager.invokeApiSingle('channels.getMessages', {
-            channel: this.appChatsManager.getChannelInput(channelId),
-            id: msgIds
-          });
-        } else {
-          promise = this.apiManager.invokeApiSingle('messages.getMessages', {
-            id: msgIds
-          });
-        }
+        const promise = this.requestMessagesById(peerId, msgIds);
 
         const after = promise.then((getMessagesResult) => {
           assumeType<Exclude<MessagesMessages.messagesMessages, MessagesMessages.messagesMessagesNotModified>>(getMessagesResult);

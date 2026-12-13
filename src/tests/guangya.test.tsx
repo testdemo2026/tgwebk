@@ -160,11 +160,15 @@ it.each(['ltr', 'rtl'])('separates folder actions from navigation in %s', async(
   const folder = () => container.querySelector('bdi')?.closest<HTMLElement>('.row');
   try {
     await vi.waitFor(() => expect(container.textContent).toContain('Alice'));
+    const space = container.querySelector('progress');
+    expect(space.value).toBe(12);
+    expect(space.max).toBe(100);
+    expect(container.querySelector('[role=radio][aria-checked=true]')).toBeTruthy();
     expect(folder().textContent).toContain('Projects');
     folder().querySelector('button').click();
     await vi.waitFor(() => expect(container.querySelector('.row-clickable.danger, .hover-danger-effect')).toBeTruthy());
     expect(bridge.mock.calls.map(([, args]) => args.op)).toEqual(['status', 'files', 'profile']);
-    container.querySelector<HTMLButtonElement>('button').click();
+    Array.from(container.querySelectorAll('button')).find((button) => button.textContent.includes('Drive.BackToList')).click();
     folder().click();
     await vi.waitFor(() => expect(container.textContent).toContain('child.txt'));
     expect(bridge.mock.calls[3][1]).toMatchObject({op: 'files', parentId: '1'});
@@ -218,14 +222,15 @@ it('unlocks a vault, hides sharing and deletion and locks it before returning to
   const {container, dispose, click} = drivePanel(bridge);
   try {
     await click('Drive.Vault');
-    const field = container.querySelector<HTMLInputElement>('input[type=password]');
+    const field = container.querySelector<HTMLInputElement>('input[type=password]:not([aria-hidden=true])');
     field.value = 'example';
     await click('Drive.Unlock');
     await click('private.bin');
     expect(field.value).toBe('');
+    expect(bridge.mock.calls[3][1]).toMatchObject({op: 'unlock', password: 'example'});
     expect(container.textContent).not.toContain('Drive.Share');
     expect(container.textContent).not.toContain('Drive.Remove');
-    await click('Cancel');
+    await click('Drive.BackToList');
     await click('Drive.Lock');
     await vi.waitFor(() => expect(bridge.mock.calls.map(([, args]) => args.op)).toEqual([
       'status', 'files', 'profile', 'unlock', 'vault', 'lock', 'files'

@@ -185,19 +185,34 @@ export function DriveInfo(props: {data: DriveResult}) {
   const info = props.data;
   const date = (value: number) => value && new Date(value * 1000).toLocaleString();
   const line = (key: LangPackKey, value: number | string | HTMLElement) =>
-    value != null && <div>{i18n(key)} · <bdi>{value}</bdi></div>;
+    value != null && value !== '' && (
+      <div class={styles.infoLine}>
+        <span class={styles.infoKey}>{i18n(key)}</span>
+        <bdi class={styles.infoValue}>{value}</bdi>
+      </div>
+    );
   return (
-    <div role="status">
-      <bdi>{info.name}</bdi>
+    <div role="status" class={styles.info}>
+      <Show when={info.name}><div class={styles.infoName}><bdi dir="auto">{info.name}</bdi></div></Show>
       {line('Drive.Size', Number.isFinite(info.size) ? formatBytes(info.size) : undefined)}
       {line('Drive.Count', info.count)}
       {line('Drive.Status', info.status)}
-      {line('Drive.Created', date(info.created))}
-      {line('Drive.Updated', date(info.updated))}
-      {info.progress != null && <div>{info.progress}%</div>}
-      {info.width > 0 && <div>{info.width} × {info.height}</div>}
-      {info.duration > 0 && <div>{info.duration}s</div>}
-      <bdi>{info.hash}</bdi>
+      {line('Drive.Created', date(info.created) || undefined)}
+      {line('Drive.Updated', date(info.updated) || undefined)}
+      <Show when={info.progress != null}>
+        <div class={styles.infoProgress}>
+          <progress class={styles.bar} value={info.progress} max={100} />
+          <span>{info.progress}%</span>
+        </div>
+      </Show>
+      <Show when={info.width > 0 || info.duration > 0}>
+        <div class={styles.infoExtra}>
+          {info.width > 0 && `${info.width} × ${info.height}`}
+          {info.width > 0 && info.duration > 0 && ' · '}
+          {info.duration > 0 && `${info.duration}s`}
+        </div>
+      </Show>
+      <Show when={info.hash}><bdi class={styles.infoHash}>{info.hash}</bdi></Show>
     </div>
   );
 }

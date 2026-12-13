@@ -40,6 +40,7 @@ export const ROW_ICON_COLOR_BY_NAME: Partial<Record<Icon, RowIconColorName>> = {
   checkboxblock: 'red',
   checkboxon: 'blue',
   checklist_add: 'green',
+  cloud: 'blue',
   checklist_done: 'green',
   commentssticker_filled: 'red',
   darkmode_filled: 'purple',

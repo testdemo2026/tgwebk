@@ -175,11 +175,11 @@ namespace I18n {
         langPack = await saveLangPack(langPack, false);
       }
 
-      // Older cached packs lack the latest client-only download labels.
-      if(!langPack.strings.some(({key}) => key === 'Downloads.LargerMB')) {
+      // Older cached packs lack client-only download and drive labels.
+      if(!langPack.strings.some(({key}) => key === 'Drive.Grid')) {
         const [local] = await importLocalStrings();
         const labels = /^zh/i.test(langPack.lang_code) ? local.downloadsZh :
-          Object.fromEntries(Object.entries(local.default).filter(([key]) => key.startsWith('Downloads.')));
+          Object.fromEntries(Object.entries(local.default).filter(([key]) => /^(Downloads|Drive)\./.test(key)));
         formatLocalStrings(labels, langPack.strings);
       }
 

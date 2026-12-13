@@ -1,4 +1,4 @@
-const {app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell} = require('electron');
+const {app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, session, shell} = require('electron');
 const {existsSync, statSync} = require('node:fs');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
@@ -117,7 +117,15 @@ if(!app.requestSingleInstanceLock()) {
       app.quit();
       return;
     }
-    protocol.handle('tweb', (request) => {
+    const driveStorage = require('./drive/storage.cjs').createDriveStorage(storage.paths.userData, safeStorage);
+    const drive = require('./drive/bridge.cjs').createBridge(fetch, driveStorage);
+    const mediaPath = require('./drive/media.cjs').path;
+    protocol.handle(development ? 'http' : 'tweb', (request) => {
+      const pathname = new URL(request.url).pathname;
+      if(isAppUrl(request.url) && pathname.startsWith(mediaPath)) {
+        return drive.media(pathname, request.headers.get('range'), request.signal);
+      }
+      if(development) return net.fetch(request, {bypassCustomProtocolHandlers: true});
       const file = assetPath(webRoot, request.url);
       if(!file || !existsSync(file) || !statSync(file).isFile()) return new Response('Not found', {status: 404});
       return net.fetch(pathToFileURL(file).href, {method: request.method, headers: request.headers});
@@ -125,7 +133,24 @@ if(!app.requestSingleInstanceLock()) {
     // These are local CacheStorage / ServiceWorker namespaces, never network hosts.
     // A stream requested before its worker is ready must fail instead of reaching DNS.
     protocol.handle('https', (request) => {
-      const host = new URL(request.url).hostname;
+      const parsed = new URL(request.url);
+      const host = parsed.hostname;
+      if(host === 'tweb-media.invalid' && parsed.pathname.startsWith(mediaPath)) {
+        const reqOrigin = request.headers.get('origin');
+        if(!reqOrigin || reqOrigin === 'tweb://app') {
+          if(request.method === 'OPTIONS') {
+            return new Response(null, {
+              status: 204,
+              headers: {
+                'access-control-allow-origin': 'tweb://app',
+                'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+                'access-control-allow-headers': 'range'
+              }
+            });
+          }
+          return drive.media(parsed.pathname, request.headers.get('range'), request.signal, true);
+        }
+      }
       if(host === 'tweb-media.invalid' || host === 'tweb-cache.invalid') {
         return new Response('Local service worker is not ready', {status: 503});
       }
@@ -163,6 +188,15 @@ if(!app.requestSingleInstanceLock()) {
     const folders = downloadFolders();
     const fromApp = (event) => mainWindow && event.sender === mainWindow.webContents &&
       event.senderFrame === mainWindow.webContents.mainFrame && isAppUrl(event.senderFrame.url);
+    ipcMain.handle('guangya', async(event, key, args, bytes) => {
+      if(!fromApp(event)) return {error: 'Invalid'};
+      const result = await drive(key, args, bytes);
+      if(args.op === 'download' && result.url && fromApp(event)) {
+        event.sender.downloadURL(result.url);
+        return {};
+      }
+      return result;
+    });
     ipcMain.handle('download-saved', async(event, key) => {
       if(!fromApp(event) || typeof key !== 'string') return;
       // Tiny cached blobs may still be entering will-download.

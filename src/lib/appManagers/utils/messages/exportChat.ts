@@ -24,14 +24,15 @@ export function fileInfo(media: Photo.photo | Document.document, file: string) {
       last?._ === 'photoSize' ? last.size : undefined;
     return {kind: 'Image' as const, size};
   }
-  const mime = media?.mime_type || '';
-  const kind: FileKind =
-    mime.startsWith('video/') || /\.(mp4|mkv|avi|mov|webm|m4v|flv|wmv|mpeg|ts)$/i.test(file) ? 'Video' :
+  return {kind: fileKind(file, media?.mime_type || ''), size: media?.size};
+}
+
+export function fileKind(file: string, mime = ''): FileKind {
+  return mime.startsWith('video/') || /\.(mp4|mkv|avi|mov|webm|m4v|flv|wmv|mpeg|ts)$/i.test(file) ? 'Video' :
     mime.startsWith('image/') || /\.(jpe?g|png|gif|webp|bmp|heic|avif|svg)$/i.test(file) ? 'Image' :
     mime.startsWith('audio/') || /\.(mp3|flac|ogg|opus|m4a|wav|aac)$/i.test(file) ? 'Audio' :
     /zip|rar|compressed|x-tar/.test(mime) || /\.(zip|7z|rar|tar|gz|bz2|xz)$/i.test(file) ? 'Archive' :
     mime.startsWith('text/') || /\.(pdf|docx?|xlsx?|pptx?|txt|csv|epub|md|rtf|odt)$/i.test(file) ? 'Document' : 'Other';
-  return {kind, size: media?.size};
 }
 
 export function exportMessage(

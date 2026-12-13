@@ -8,7 +8,7 @@
 `vite.config.mjs` 读取上游配置，`build-compat.mjs` 只在桌面构建时适配缓存键和媒体 URL，不改写上游的协议适配代码。
 适配位置的签名改变会使构建失败，此时应复查上游实现并更新桌面适配。
 
-`main.cjs`、`windowLifecycle.cjs` 管窗口、协议和退出确认。`downloads-preload.cjs` 只提供默认目录、已授权目录名对应的路径和下载查重接口。`storage.cjs` 与 `launcher.cs` 管应用数据路径。
+`main.cjs`、`windowLifecycle.cjs` 管窗口、协议和退出确认。`downloads-preload.cjs` 提供下载目录、查重和光鸭云盘操作接口。`storage.cjs` 与 `launcher.cs` 管应用数据路径。
 不要通过关闭 sandbox、contextIsolation、CSP 或 webSecurity 绕过兼容问题。
 
 ## 哪些文件可以清理

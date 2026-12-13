@@ -259,6 +259,12 @@ function __waitForPreloadedCss(link, dep) {
 
 export default defineConfig({
   plugins: [
+    {
+      name: 'local-guangya',
+      configureServer(server: import('vite').ViteDevServer) {
+        server.middlewares.use(require('./desktop/drive/bridge.cjs').middleware());
+      }
+    },
     // devtools({
     //   /* features options - all disabled by default */
     //   autoname: true // e.g. enable autoname
@@ -267,7 +273,7 @@ export default defineConfig({
     process.env.VITEST ? undefined : settingsSearchPlugin(),
     watchTransformCache(),
     hotReloadPlugin(),
-    solidPlugin(),
+    solidPlugin({hot: !process.env.VITEST}),
     widgetSandboxPlugin(rootDir),
     handlebarsPlugin as any,
     compileHintsPlugin(),

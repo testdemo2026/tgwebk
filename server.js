@@ -5,6 +5,7 @@ const http = require('http');
 const fs = require('fs');
 
 const app = express();
+app.use(require('./desktop/drive/bridge.cjs').middleware());
 
 const thirdTour = process.argv[2] == 3;
 const forcePort = process.argv[3];

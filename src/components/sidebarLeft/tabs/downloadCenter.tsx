@@ -237,7 +237,7 @@ export default function DownloadCenter() {
             <div class={styles.entry} role="alert">{i18n('Downloads.InvalidDrop')}</div>
           </Show>
           <Row clickable={() => tab.slider.createTab(tabs.AppDownloadsTab).open()}>
-            <Row.Icon icon="settings" />
+            <Row.Icon icon="folder_download" />
             <Row.Title>{i18n('Downloads.Settings')}</Row.Title>
           </Row>
         </Show>

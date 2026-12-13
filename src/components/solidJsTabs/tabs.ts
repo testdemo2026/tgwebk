@@ -670,6 +670,18 @@ export const AppDownloadCenterTab =
     getComponentModule: () => import('@components/sidebarLeft/tabs/downloadCenter')
   });
 
+export const AppCloudDrivesTab =
+  scaffoldSolidJSTabEventable({
+    title: 'Drive.Settings',
+    getComponentModule: () => import('@components/sidebarLeft/tabs/cloudDrives')
+  });
+
+export const AppGuangyaTab =
+  scaffoldSolidJSTabEventable({
+    title: 'Drive.Guangya',
+    getComponentModule: () => import('@components/sidebarLeft/tabs/guangya')
+  });
+
 export const AppDownloadsTab =
   scaffoldSolidJSTabEventable({
     title: 'Downloads.Settings',

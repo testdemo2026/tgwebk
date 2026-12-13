@@ -186,7 +186,7 @@ export class AppSidebarLeft extends SidebarSlider {
     this.inputSearch = new InputSearch({oldStyle: true, placeholder: Modes.a11y ? 'Search' : undefined});
     if(!Modes.a11y) (this.inputSearch.input as HTMLInputElement).placeholder = ' ';
     const sidebarHeader = this.sidebarEl.querySelector('.item-main .sidebar-header');
-    const downloadButton = ButtonIcon('folder_download sidebar-downloads', {ariaLabel: 'Downloads.Center'});
+    const downloadButton = ButtonIcon('download sidebar-downloads', {ariaLabel: 'Downloads.Center'});
     const count = createBadge('span', 18, 'primary');
     downloadButton.append(count);
     attachClickEvent(downloadButton, () => this.closeTabsBefore(() => this.createTab(AppDownloadCenterTab).open()));
@@ -838,7 +838,7 @@ export class AppSidebarLeft extends SidebarSlider {
       },
       verify: () => IS_CALL_SUPPORTED || IS_CONFERENCE_CALL_SUPPORTED
     }, {
-      icon: 'folder_download',
+      icon: 'download',
       text: 'Downloads.Center',
       onClick: () => closeTabsBefore(() => this.createTab(AppDownloadCenterTab).open())
     }, {

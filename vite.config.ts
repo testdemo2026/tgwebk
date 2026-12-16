@@ -374,7 +374,16 @@ export default defineConfig({
     copyPublicDir: false,
     emptyOutDir: true,
     minify: NO_MINIFY ? false : undefined,
+    chunkSizeWarningLimit: 3500,
     rolldownOptions: {
+      // Fonts in public/assets/fonts/ are referenced via relative URLs (base: '') and resolved at runtime.
+      external: [/^assets\/fonts\//],
+      checks: {
+        // Solid JSX transform and settings-search run in JS plugins; Rolldown's timing notice is expected.
+        bundlerTimings: false,
+        // Several upstream modules are intentionally shared between static callers and lazy tabs/popups.
+        ineffectiveDynamicImport: false
+      },
       output: {
         sourcemapIgnoreList: serverOptions.sourcemapIgnoreList
       }

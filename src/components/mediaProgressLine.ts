@@ -48,6 +48,7 @@ export default class MediaProgressLine extends RangeSelector {
   constructor(protected options: {
     withTransition?: boolean,
     useTransform?: boolean,
+    onScrubTime?: (time: number) => void,
     onSeekStart?: () => void,
     onSeekEnd?: () => void,
     onTimeUpdate?: (time: number) => void,
@@ -293,7 +294,7 @@ export default class MediaProgressLine extends RangeSelector {
       </svg>
     `);
 
-    getOverlayRoot().append(this.clipPathSvg);
+    (this.container.ownerDocument?.body || getOverlayRoot()).append(this.clipPathSvg);
 
     this.filledContainer.style.clipPath = `url(#${clipPathId})`;
   }
@@ -406,6 +407,7 @@ export default class MediaProgressLine extends RangeSelector {
       scrubTime = this.media.duration - 0.1;
     }
     setCurrentTime(this.media, scrubTime);
+    this.options.onScrubTime?.(scrubTime);
     return scrubTime;
   }
 

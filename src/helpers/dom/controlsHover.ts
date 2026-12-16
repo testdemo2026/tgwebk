@@ -81,16 +81,20 @@ export default class ControlsHover extends EventListenerBase<{
           return;
         }
 
-        this.hideControls();
+        this.hideControls(true, 400);
       });
     }
   }
 
-  public hideControls = (setHideTimeout = false) => {
+  public hideControls = (setHideTimeout = false, delay = 3e3) => {
     if(setHideTimeout) {
-      if(!this.hideControlsTimeout) {
-        this.hideControlsTimeout = window.setTimeout(this.hideControls, 3e3);
+      if(this.hideControlsTimeout) {
+        clearTimeout(this.hideControlsTimeout);
       }
+      this.hideControlsTimeout = window.setTimeout(() => {
+        this.hideControlsTimeout = 0;
+        this.hideControls(false);
+      }, delay);
 
       return;
     }
@@ -126,7 +130,9 @@ export default class ControlsHover extends EventListenerBase<{
     if(this.hideControlsTimeout) {
       clearTimeout(this.hideControlsTimeout);
       this.hideControlsTimeout = 0;
-    } else if(!this.element.classList.contains('show-controls') && this.controlsLocked !== false) {
+    }
+
+    if(!this.element.classList.contains('show-controls') && this.controlsLocked !== false) {
       this.dispatchEvent('toggleControls', true);
       this.element.classList.add('show-controls');
     }
@@ -135,7 +141,10 @@ export default class ControlsHover extends EventListenerBase<{
       return;
     }
 
-    this.hideControlsTimeout = window.setTimeout(this.hideControls, 3e3);
+    this.hideControlsTimeout = window.setTimeout(() => {
+      this.hideControlsTimeout = 0;
+      this.hideControls(false);
+    }, 3e3);
   };
 
   public toggleControls = (show?: boolean) => {

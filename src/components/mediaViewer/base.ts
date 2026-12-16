@@ -9,14 +9,14 @@ import deferredPromise from '@helpers/cancellablePromise';
 import mediaSizes from '@helpers/mediaSizes';
 import calcImageInBox from '@helpers/calcImageInBox';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
-import {IS_MOBILE, IS_MOBILE_SAFARI, IS_SAFARI} from '@environment/userAgent';
+import {IS_MOBILE, IS_MOBILE_SAFARI} from '@environment/userAgent';
 import {logger} from '@lib/logger';
 import VideoPlayer from '@lib/mediaPlayer';
 import rootScope from '@lib/rootScope';
 import animationIntersector from '@components/animationIntersector';
 import appMediaPlaybackController, {AppMediaPlaybackController} from '@components/appMediaPlaybackController';
 import ButtonIcon from '@components/buttonIcon';
-import {ButtonMenuItemOptions, ButtonMenuItemOptionsVerifiable} from '@components/buttonMenu';
+import {ButtonMenuItemOptionsVerifiable} from '@components/buttonMenu';
 import ButtonMenuToggle, {createButtonMenuVisibility} from '@components/buttonMenuToggle';
 import ProgressivePreloader from '@components/preloader';
 import SwipeHandler, {ZoomDetails} from '@components/swipeHandler';
@@ -25,7 +25,7 @@ import appNavigationController, {NavigationItem} from '@components/appNavigation
 import {InputGroupCall, Message, MessageMedia, PhotoSize} from '@layer';
 import findUpClassName from '@helpers/dom/findUpClassName';
 import renderImageFromUrl, {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
-import {getAppWindow, getOverlayRoot} from '@helpers/appWindow';
+import {doubleNodeFrame, getAppWindow, getOverlayRoot} from '@helpers/appWindow';
 import isTargetAnInput from '@helpers/dom/isTargetAnInput';
 import {FOCUS_TRAP_ATTACHED_ATTRIBUTE} from '@helpers/dom/focusTrap';
 import Modes from '@config/modes';
@@ -40,7 +40,9 @@ import EventListenerBase from '@helpers/eventListenerBase';
 import {MyMessage} from '@appManagers/appMessagesManager';
 import {NULL_PEER_ID} from '@appManagers/constants';
 import {getMessageWithRichMedia} from '@appManagers/utils/richMessage/getRichMessageMedia';
-import {isFullScreen} from '@helpers/dom/fullScreen';
+import {acquireMediaViewerWindow, shouldUseDetachedMediaViewerWindow, MEDIA_VIEWER_DEFAULT_HEIGHT, MEDIA_VIEWER_DEFAULT_WIDTH, type MediaViewerWindowHandle} from '@components/mediaViewer/viewerWindow';
+import {copyDisplayedImage, copyVideoFrameToClipboard} from '@helpers/copyMediaToClipboard';
+import {cancelFullScreen, requestFullScreen, isFullScreen} from '@helpers/dom/fullScreen';
 import {attachClickEvent, hasMouseMovedSinceDown} from '@helpers/dom/clickEvent';
 import SearchListLoader from '@helpers/searchListLoader';
 import createVideo from '@helpers/dom/createVideo';
@@ -71,7 +73,7 @@ import setCurrentTime from '@helpers/dom/setCurrentTime';
 import {MediaSize} from '@helpers/mediaSize';
 import {getRtmpStreamUrl} from '@lib/rtmp/url';
 import boxBlurCanvasRGB from '@vendor/fastBlur';
-import I18n, {i18n} from '@lib/langPack';
+import I18n, {i18n, type LangPackKey} from '@lib/langPack';
 import iconButtonLabel from '@helpers/dom/iconButtonLabel';
 import {setDirection} from '@helpers/dom/setInnerHTML';
 import isDocumentRTL from '@helpers/dom/isDocumentRTL';
@@ -89,8 +91,7 @@ import getShownVideo from '@components/mediaViewer/shownVideo';
 import createSlideMenu from '@components/mediaViewer/slideMenu';
 import getDocumentURL from '@appManagers/utils/docs/getDocumentURL';
 import choosePhotoSize from '@appManagers/utils/photos/choosePhotoSize';
-import assumeType from '@helpers/assumeType';
-import {createRoot, createResource, createEffect, createMemo} from 'solid-js';
+import {createRoot, createResource, createMemo} from 'solid-js';
 import readBlobAsText from '@helpers/blob/readBlobAsText';
 import {pinObjectURL} from '@helpers/objectUrl';
 import clearMediaElementSource from '@helpers/dom/clearMediaElementSource';
@@ -191,7 +192,7 @@ function prepareStoryboard({
 
       const text = await readBlobAsText(file);
       const lines = text.split('\n');
-      const fileNameLine = lines.shift();
+      lines.shift();
       const frameWidth = +lines.shift().split('=').pop();
       const frameHeight = +lines.shift().split('=').pop();
       if(!lines[lines.length - 1].trim()) {
@@ -216,6 +217,15 @@ function prepareStoryboard({
     return storyboard;
   });
 }
+
+export type ExternalMedia = {
+  name: string,
+  video: boolean,
+  audio?: boolean,
+  thumbnail?: string,
+  download: () => MaybePromise<boolean | void>,
+  bind: (element: HTMLImageElement | HTMLVideoElement, signal: AbortSignal, fail: () => void) => void
+};
 
 export default class AppMediaViewerBase<
   ContentAdditionType extends string,
@@ -301,6 +311,39 @@ export default class AppMediaViewerBase<
   protected managers: AppManagers;
   protected swipeHandler: SwipeHandler;
   protected closing: boolean;
+  protected viewerWindowHandle?: MediaViewerWindowHandle;
+
+  public get isDetachedWindow(): boolean {
+    return !!this.viewerWindowHandle;
+  }
+
+  protected get viewerWindow(): Window {
+    return this.viewerWindowHandle?.window || getAppWindow();
+  }
+
+  protected get viewerSize(): {width: number, height: number} {
+    const win = this.viewerWindowHandle?.window;
+    if(win) {
+      return {
+        width: win.innerWidth || MEDIA_VIEWER_DEFAULT_WIDTH,
+        height: win.innerHeight || MEDIA_VIEWER_DEFAULT_HEIGHT
+      };
+    }
+
+    return windowSize;
+  }
+
+  protected get isMobileLayout(): boolean {
+    if(this.viewerWindowHandle) {
+      return this.viewerSize.width <= 600;
+    }
+
+    return mediaSizes.isMobile;
+  }
+
+  protected focusMainWindow() {
+    this.viewerWindowHandle?.focusMain();
+  }
   /** The control that opened the viewer: it gets the focus back when the viewer closes. */
   protected returnFocusTo: HTMLElement;
   protected focusTrap: ReturnType<typeof createViewerFocusTrap>;
@@ -498,8 +541,12 @@ export default class AppMediaViewerBase<
       direction: 'bottom-left'
     });
 
-    [this.buttons.close, this.buttons['mobile-close'], this.preloaderStreamable.preloader].forEach((el) => {
+    [this.buttons.close, this.buttons['mobile-close']].forEach((el) => {
       attachClickEvent(el, this.close.bind(this));
+    });
+    attachClickEvent(this.preloaderStreamable.preloader, (e) => {
+      if(this.viewerWindowHandle) return;
+      this.close(e);
     });
 
     ([[-1, this.buttons.prev], [1, this.buttons.next]] as [number, HTMLElement][]).forEach(([moveLength, button]) => {
@@ -513,7 +560,8 @@ export default class AppMediaViewerBase<
     });
 
     attachClickEvent(this.buttons.zoomin, () => {
-      if(this.isZooming) this.resetZoom();
+      if(this.isDetachedWindow) this.stepWindowZoom(1);
+      else if(this.isZooming) this.resetZoom();
       else {
         this.addZoomStep(true);
       }
@@ -566,7 +614,7 @@ export default class AppMediaViewerBase<
       onReset: this.onSwipeReset,
       onFirstSwipe: this.onSwipeFirst as any,
       onSwipe: (xDiff, yDiff, e, cancelDrag) => {
-        if(isFullScreen()) {
+        if(isFullScreen(this.wholeDiv.ownerDocument)) {
           return;
         }
 
@@ -584,7 +632,7 @@ export default class AppMediaViewerBase<
           return;
         }
 
-        const percents = Math.abs(xDiff) / windowSize.width;
+        const percents = Math.abs(xDiff) / this.viewerSize.width;
         if(percents > .2 || Math.abs(xDiff) > 125) {
           // * a drag toward the inline end brings the previous one in
           if((xDiff > 0) !== isDocumentRTL()) {
@@ -596,7 +644,7 @@ export default class AppMediaViewerBase<
           return true;
         }
 
-        const percentsY = Math.abs(yDiff) / windowSize.height;
+        const percentsY = Math.abs(yDiff) / this.viewerSize.height;
         if(percentsY > .2 || Math.abs(yDiff) > 125) {
           this.close();
           return true;
@@ -615,7 +663,9 @@ export default class AppMediaViewerBase<
       },
       verifyTouchTarget: (e) => {
         // * Fix for seek input
-        if(isFullScreen() ||
+        if(isFullScreen(this.wholeDiv.ownerDocument) ||
+          (this.isDetachedWindow && e.type === 'wheel' && !(e as WheelEvent).ctrlKey && !(e as WheelEvent).metaKey &&
+            findUpClassName(e.target, 'ckin__player')) ||
           findUpAsChild(e.target as HTMLElement, this.zoomElements.container) ||
           findUpClassName(e.target, 'ckin__controls') ||
           findUpClassName(e.target, 'media-viewer-caption') ||
@@ -710,10 +760,11 @@ export default class AppMediaViewerBase<
     dragOffsetY,
     zoomFactor
   }: ZoomDetails) => {
-    initialCenterX ||= windowSize.width / 2;
-    initialCenterY ||= windowSize.height / 2;
-    currentCenterX ||= windowSize.width / 2;
-    currentCenterY ||= windowSize.height / 2;
+    const size = this.viewerSize;
+    initialCenterX ||= size.width / 2;
+    initialCenterY ||= size.height / 2;
+    currentCenterX ||= size.width / 2;
+    currentCenterY ||= size.height / 2;
 
     this.isZoomingNow = true;
 
@@ -785,18 +836,19 @@ export default class AppMediaViewerBase<
       return;
     }
 
-    const zoomIcon: Icon = !enable ? 'zoomin' : 'zoomout';
+    const zoomIcon: Icon = this.isDetachedWindow || !enable ? 'zoomin' : 'zoomout';
     replaceButtonIcon(this.buttons.zoomin, zoomIcon);
     this.buttons.zoomin.setAttribute('aria-label', iconButtonLabel(zoomIcon));
-    this.zoomElements.container.classList.toggle('is-visible', this.isZooming = enable);
+    this.isZooming = enable;
+    this.zoomElements.container.classList.toggle('is-visible', enable && !this.windowVideo);
     if(Modes.a11y) {
       const {container} = this.zoomElements;
       // * the bar going with the focus in it hands that to the toggle it came from, not to the page's body
       if(!enable && container.contains(container.ownerDocument.activeElement)) {
         this.buttons.zoomin.focus({preventScroll: true});
       }
-      container.inert = !enable;
     }
+    if(Modes.a11y || this.isDetachedWindow) this.zoomElements.container.inert = !enable || this.windowVideo;
     this.wholeDiv.classList.toggle('is-zooming', enable);
 
     if(auto || !enable) {
@@ -871,17 +923,18 @@ export default class AppMediaViewerBase<
       return {minX: 0, maxX: 0, minY: 0, maxY: 0};
     }
 
-    const centerX = (windowSize.width - windowSize.width * scale) / 2;
-    const centerY = (windowSize.height - windowSize.height * scale) / 2;
+    const size = this.viewerSize;
+    const centerX = (size.width - size.width * scale) / 2;
+    const centerY = (size.height - size.height * scale) / 2;
 
     // Pan/zoom act on the rotated+refit box in screen space, so the boundaries are
     // computed from that box (= initialContentRect when unrotated).
     const rect = this.getDisplayRect();
     const minX = Math.max(-rect.left * scale, centerX);
-    const maxX = windowSize.width - rect.right * scale;
+    const maxX = size.width - rect.right * scale;
 
     const minY = Math.max(-rect.top * scale + offsetTop, centerY);
-    const maxY = windowSize.height - rect.bottom * scale;
+    const maxY = size.height - rect.bottom * scale;
 
     return {minX, maxX, minY, maxY};
   }
@@ -897,6 +950,10 @@ export default class AppMediaViewerBase<
 
     this.applyMoversTransform(value);
 
+    if(this.windowToolsEnabled && this.windowTools) {
+      this.buttons.zoomin.toggleAttribute('disabled', value >= ZOOM_MAX_VALUE);
+      this.windowTools.zoomOut.toggleAttribute('disabled', value <= ZOOM_MIN_VALUE);
+    }
     this.zoomElements.btnOut.classList.toggle('inactive', value <= ZOOM_MIN_VALUE);
     this.zoomElements.btnIn.classList.toggle('inactive', value >= ZOOM_MAX_VALUE);
 
@@ -904,7 +961,10 @@ export default class AppMediaViewerBase<
   };
 
   protected applyMoversTransform(scaleValue = this.transform.scale) {
-    this.moversContainer.style.transform = this.buildMoversTransform(scaleValue);
+    // A window-sized player keeps its controls stationary while the frame turns or zooms.
+    const video = this.windowVideo && this.getShownVideo();
+    const target = video || this.moversContainer;
+    target.style.transform = this.buildMoversTransform(scaleValue);
   }
 
   // Composes the moversContainer transform. Order matters: zoom/pan (origin 0 0)
@@ -983,7 +1043,7 @@ export default class AppMediaViewerBase<
     };
   }
 
-  protected rotateMedia() {
+  protected rotateMedia(degrees = -90) {
     // Prime the transition ONLY on the first transform application (moversContainer
     // still on its CSS default, no inline transform): commit an identity-structured
     // transform so the first turn interpolates rotate/scale function-by-function
@@ -998,7 +1058,11 @@ export default class AppMediaViewerBase<
       this.moversContainer.classList.remove('no-transition');
     }
 
-    this.rotation -= 90; // counterclockwise, matching Telegram Desktop
+    this.rotation += degrees;
+    if(this.isDetachedWindow) {
+      this.wholeDiv.classList.toggle('is-turned', this.isRotated());
+      this.showWindowFeedback(degrees < 0 ? 'rotate_left' : 'rotate_right', (this.rotation % 360) + '°');
+    }
     this.applyMoversTransform();
     this.updateVideoControlsLock();
   }
@@ -1018,6 +1082,7 @@ export default class AppMediaViewerBase<
       return;
     }
 
+    if(this.windowVideo) return;
     this.videoPlayer.lockControls(this.isZooming || this.isRotated() ? false : undefined);
   }
 
@@ -1026,6 +1091,19 @@ export default class AppMediaViewerBase<
    * `menuOnly`, which have none: they go in a ⋮ beside the icons, as in tdesktop's viewer.
    */
   protected setBtnMenuToggle(buttons: ButtonMenuItemOptionsVerifiable[], menuOnly: ButtonMenuItemOptionsVerifiable[] = []) {
+    const windowActions: ButtonMenuItemOptionsVerifiable[] = [
+      {
+        icon: 'rotate_right', text: 'DocumentViewer.RotateRight',
+        verify: () => this.windowToolsEnabled,
+        onClick: () => this.rotateMedia(90)
+      },
+      {
+        icon: 'image_original', text: 'DocumentViewer.ActualSize',
+        verify: () => this.windowToolsEnabled,
+        onClick: () => this.showActualSize()
+      }
+    ];
+    if(shouldUseDetachedMediaViewerWindow()) menuOnly = menuOnly.concat(windowActions);
     const btnMenuToggle = ButtonMenuToggle({buttonOptions: {onlyMobile: true}, direction: 'bottom-left', buttons, ...this.slideMenu.toggle()});
     this.topbar.append(btnMenuToggle);
 
@@ -1035,6 +1113,155 @@ export default class AppMediaViewerBase<
       this.buttons.close.before(btnMore);
       this.updateMoreMenu = createButtonMenuVisibility(btnMore, menuOnly);
     }
+  }
+
+  private feedbackElement?: HTMLElement;
+  private feedbackTimer: number;
+
+  private clearWindowFeedback() {
+    clearTimeout(this.feedbackTimer);
+    this.feedbackElement?.remove();
+    this.feedbackElement = undefined;
+  }
+
+  protected showWindowFeedback = (icon: Icon, text = '', duration = 950) => {
+    if(!this.viewerWindowHandle || this.closing) return;
+    const doc = this.wholeDiv.ownerDocument;
+    const host = doc.fullscreenElement || this.wholeDiv;
+    if(!this.feedbackElement) {
+      const feedback = this.feedbackElement = doc.createElement('div');
+      feedback.className = 'media-viewer-feedback';
+      feedback.setAttribute('role', 'status');
+    }
+    const status = this.feedbackElement;
+    if(status.parentElement !== host) host.append(status);
+    const glyph = Icon(icon);
+    glyph.setAttribute('aria-hidden', 'true');
+    status.replaceChildren(glyph);
+    if(text) status.append(text);
+    status.classList.toggle('is-symbol', !text);
+    status.classList.add('is-visible');
+    clearTimeout(this.feedbackTimer);
+    this.feedbackTimer = window.setTimeout(() => status.classList.remove('is-visible'), duration);
+  };
+
+  private windowToolsEnabled = false;
+  private windowTools: {copy: HTMLElement, fullscreen: HTMLElement, zoomOut: HTMLElement, fit: HTMLElement};
+  private windowVideo = false;
+  private externalImage: HTMLImageElement;
+
+  private updateFullscreenButton = () => {
+    if(!this.windowTools) return;
+    const {fullscreen} = this.windowTools;
+    const active = isFullScreen(this.viewerWindow.document);
+    fullscreen.title = I18n.format(active ? 'Call.Fullscreen.Exit' : 'Call.Fullscreen.Enter', true);
+    fullscreen.setAttribute('aria-label', fullscreen.title);
+    replaceButtonIcon(fullscreen, active ? 'smallscreen' : 'fullscreen');
+  };
+
+  private stepWindowZoom(direction: number) {
+    const scale = clamp(this.transform.scale + direction * ZOOM_STEP, ZOOM_MIN_VALUE, Math.max(this.transform.scale, ZOOM_MAX_VALUE));
+    this.centerWindowZoom(scale);
+  }
+
+  private centerWindowZoom(scale: number) {
+    const {x, y} = this.getMediaCenter();
+    this.setTransform({x: x * (1 - scale), y: y * (1 - scale), scale});
+    this.showWindowFeedback(scale >= 1 ? 'zoomin' : 'zoomout', Math.round(scale * 100) + '%');
+  }
+
+  private showActualSize() {
+    const video = this.getShownVideo();
+    const image = this.externalImage || this.content.mover?.querySelector<HTMLImageElement>('img:last-of-type');
+    const width = video?.videoWidth || image?.naturalWidth;
+    const height = video?.videoHeight || image?.naturalHeight;
+    const rect = this.getDisplayRect();
+    if(!width || !height || !rect.width || !rect.height) {
+      this.showWindowFeedback('image_original', I18n.format('Loading', true));
+      return;
+    }
+    const swapped = this.rotation % 180 !== 0;
+    const scale = Math.max((swapped ? height : width) / rect.width, (swapped ? width : height) / rect.height);
+    this.centerWindowZoom(scale);
+  }
+
+  private async copyWindowMedia() {
+    const {copy} = this.windowTools;
+    const slide = this.tempId;
+    if(copy.hasAttribute('disabled')) return;
+    copy.toggleAttribute('disabled', true);
+    copy.setAttribute('aria-busy', 'true');
+    try {
+      if(this.windowVideo) await copyVideoFrameToClipboard(this.getShownVideo(), this.viewerWindow);
+      else await copyDisplayedImage(this.externalImage, this.viewerWindow);
+      if(slide === this.tempId) this.showWindowFeedback('check', I18n.format('MediaCopied', true), 1500);
+    } catch{
+      if(slide === this.tempId) this.showWindowFeedback('warning_filled', I18n.format('MediaCopyFailed', true), 2500);
+    } finally {
+      if(slide === this.tempId) {
+        copy.removeAttribute('disabled');
+        copy.removeAttribute('aria-busy');
+      }
+    }
+  }
+
+  private updateWindowTools(external: boolean, video: boolean, enabled: boolean) {
+    if(this.isDetachedWindow && this.isZooming) this.resetZoom();
+    if(this.isDetachedWindow) this.initialContentRect = undefined;
+    this.wholeDiv.classList.remove('is-turned');
+    this.externalImage = undefined;
+    this.windowVideo = this.isDetachedWindow && video && enabled && external;
+    this.wholeDiv.classList.toggle('is-window-video', this.windowVideo);
+    this.clearWindowFeedback();
+    this.windowToolsEnabled = this.isDetachedWindow && enabled;
+    this.wholeDiv.classList.toggle('is-detached', this.isDetachedWindow);
+    this.wholeDiv.classList.toggle('is-external-window', this.isDetachedWindow && external);
+    this.buttons.close.classList.toggle('hide', this.isDetachedWindow);
+    this.buttons['mobile-close'].classList.toggle('hide', this.isDetachedWindow);
+    if(!this.isDetachedWindow) return;
+    this.updateMoreMenu();
+    this.buttons.prev.title = I18n.format('Downloads.Previous', true);
+    this.buttons.next.title = I18n.format('Downloads.Next', true);
+    if(!this.windowTools) {
+      const add = (icon: Icon, label: LangPackKey, click: () => void) => {
+        const button = ButtonIcon(icon, {noRipple: true, ariaLabel: label});
+        button.title = I18n.format(label, true);
+        attachClickEvent(button, click);
+        return button;
+      };
+      const copy = add('copy', 'MediaViewer.Context.Copy', () => void this.copyWindowMedia());
+      const zoomOut = add('zoomout', 'DocumentViewer.ZoomOut', () => this.stepWindowZoom(-1));
+      const fit = add('collapse', 'DocumentViewer.FitWindow', () => {
+        this.resetZoom();
+        this.showWindowFeedback('collapse', I18n.format('DocumentViewer.FitWindow', true));
+      });
+      const fullscreen = add('fullscreen', 'Call.Fullscreen.Enter', () => {
+        const doc = this.wholeDiv.ownerDocument;
+        if(isFullScreen(doc)) cancelFullScreen(doc);
+        else requestFullScreen(this.wholeDiv);
+      });
+      this.buttons.download.after(copy);
+      this.buttons.zoomin.before(zoomOut);
+      this.buttons.zoomin.after(fit, fullscreen);
+      this.windowTools = {copy, zoomOut, fit, fullscreen};
+      this.zoomElements.container.inert = true;
+      this.buttons.download.title = I18n.format('MediaViewer.Context.Download', true);
+      for(const button of this.topbar.querySelectorAll<HTMLElement>('.btn-icon[aria-label]:not([title])')) {
+        button.title = button.getAttribute('aria-label');
+      }
+      this.buttons.rotate.title = I18n.format('MediaEditor.RotateLeft', true);
+      this.buttons.zoomin.title = I18n.format('DocumentViewer.ZoomIn', true);
+    }
+    const {copy, zoomOut, fit, fullscreen} = this.windowTools;
+    copy.classList.toggle('hide', !external || !enabled);
+    copy.toggleAttribute('disabled', external);
+    copy.removeAttribute('aria-busy');
+    copy.title = I18n.format(video ? 'MediaViewer.Context.CopyFrame' : 'MediaViewer.Context.Copy', true);
+    copy.setAttribute('aria-label', copy.title);
+    replaceButtonIcon(copy, video ? 'camera' : 'copy');
+    zoomOut.classList.toggle('hide', !enabled);
+    fit.classList.toggle('hide', !enabled);
+    fullscreen.classList.toggle('hide', !enabled || video);
   }
 
   /** The slide the shown menu was opened on, while it is still shown: what an action only a menu has acts on */
@@ -1061,12 +1288,56 @@ export default class AppMediaViewerBase<
     return this.close();
   }
 
-  public close(e?: MouseEvent) {
-    this.disposeSolid?.();
+  protected closeDetached(closeWindow: boolean) {
+    if(this.closing) {
+      return;
+    }
 
+    this.closing = true;
+    this.clearWindowFeedback();
+    this.disposeSolid?.();
+    this.swipeHandler?.removeListeners();
+    this.focusTrap?.release();
+
+    if(this.navigationItem) {
+      appNavigationController.removeItem(this.navigationItem);
+    }
+
+    this.lazyLoadQueue.clear();
+    this.author.avatarMiddlewareHelper?.destroy();
+    this.dispatchEvent('setMoverBefore');
+
+    this.listLoader.reset();
+    (this.listLoader as SearchListLoader<any>).cleanup && (this.listLoader as SearchListLoader<any>).cleanup();
+    this.setMoverPromise = null;
+    this.setMoverAnimationPromise = null;
+    this.tempId = -1;
+    if((window as any).appMediaViewer === this) {
+      (window as any).appMediaViewer = undefined;
+    }
+
+    this.removeGlobalListeners();
+    this.sourceFloatings.reveal();
+    this.wholeDiv.remove();
+    this.toggleOverlay(false);
+    this.middlewareHelper.destroy();
+
+    const handle = this.viewerWindowHandle;
+    this.viewerWindowHandle = undefined;
+    handle?.release({closeWindow});
+  }
+
+  public close(e?: MouseEvent) {
     if(e) {
       cancelEvent(e);
     }
+
+    if(this.viewerWindowHandle) {
+      this.closeDetached(true);
+      return Promise.resolve();
+    }
+
+    this.disposeSolid?.();
 
     if(this.closing) {
       return this.setMoverAnimationPromise;
@@ -1125,6 +1396,7 @@ export default class AppMediaViewerBase<
 
     this.overlayActive = active;
     overlayCounter.isDarkOverlayActive = active;
+    if(active) this.viewerDepth = overlayCounter.overlaysActive;
     animationIntersector.checkAnimations2(active);
   }
 
@@ -1134,17 +1406,29 @@ export default class AppMediaViewerBase<
   }
 
   protected removeGlobalListeners() {
-    getAppWindow().removeEventListener('keydown', this.onKeyDown);
-    getAppWindow().removeEventListener('keyup', this.onKeyUp);
-    mediaSizes.removeEventListener('resize', this.applyLayoutVariables);
+    const win = this.viewerWindow;
+    win.removeEventListener('keydown', this.onKeyDown);
+    win.removeEventListener('keyup', this.onKeyUp);
+    if(this.viewerWindowHandle) {
+      win.removeEventListener('resize', this.applyLayoutVariables);
+      win.document.removeEventListener('fullscreenchange', this.updateFullscreenButton);
+    } else {
+      mediaSizes.removeEventListener('resize', this.applyLayoutVariables);
+    }
   }
 
   protected setGlobalListeners() {
     // Keyboard nav (arrows / space / Esc) on the active window — the viewer opens in whichever window
-    // the app is in (the tab, or the Document PiP window); a main-`window` listener is dead in the PiP.
-    getAppWindow().addEventListener('keydown', this.onKeyDown);
-    getAppWindow().addEventListener('keyup', this.onKeyUp);
-    mediaSizes.addEventListener('resize', this.applyLayoutVariables);
+    // holds it (a standalone desktop viewer window, the tab, or the Document PiP window).
+    const win = this.viewerWindow;
+    win.addEventListener('keydown', this.onKeyDown);
+    win.addEventListener('keyup', this.onKeyUp);
+    if(this.viewerWindowHandle) {
+      win.addEventListener('resize', this.applyLayoutVariables);
+      win.document.addEventListener('fullscreenchange', this.updateFullscreenButton);
+    } else {
+      mediaSizes.addEventListener('resize', this.applyLayoutVariables);
+    }
   }
 
   public setMediaTimestamp(timestamp: number) {
@@ -1173,7 +1457,7 @@ export default class AppMediaViewerBase<
     // so a tap on it toggles the chrome (topbar + caption) itself — mirroring the
     // video controls toggle — instead of closing the viewer. Taps on the chrome /
     // menus keep their own handlers; drags are already filtered via ignoreNextClick.
-    if(mediaSizes.isMobile && !this.videoPlayer && !findUpClassName(target, 'media-viewer-topbar') && !findUpClassName(target, 'media-viewer-caption') && !findUpClassName(target, 'btn-menu')) {
+    if(this.isMobileLayout && !this.videoPlayer && !findUpClassName(target, 'media-viewer-topbar') && !findUpClassName(target, 'media-viewer-caption') && !findUpClassName(target, 'btn-menu')) {
       this.wholeDiv.classList.toggle('chrome-hidden');
       return;
     }
@@ -1214,8 +1498,14 @@ export default class AppMediaViewerBase<
     // — the same action as the dedicated PiP button, which the player only renders
     // on desktop (mediaPlayer: !IS_MOBILE). On handhelds there's no roomy backdrop
     // and no PiP button, so a background tap falls through to close() below.
-    if(!hasClickedSomething && this.live && !mediaSizes.isMobile && document.pictureInPictureEnabled) {
+    if(!hasClickedSomething && this.live && !this.isMobileLayout && document.pictureInPictureEnabled) {
       this.videoPlayer.requestPictureInPicture();
+      return;
+    }
+
+    // In a standalone desktop window, clicking the background or photo must not dismiss the window
+    // (the user may simply be clicking the window to focus it).
+    if(this.viewerWindowHandle) {
       return;
     }
 
@@ -1224,15 +1514,34 @@ export default class AppMediaViewerBase<
     }
   };
 
+  // A viewer opened from a popup still owns the keys until another overlay covers it.
+  private viewerDepth = 1;
+
   private onKeyDown = (e: KeyboardEvent) => {
     // this.log('onKeyDown', e);
     // * a popup over the viewer has the keys, and so does a menu with the a11y layer, whose arrows move through
     // * its items; without the layer a key pages as before, and paging closes the menu (`_openMedia`)
-    if(overlayCounter.overlaysActive > 1 || (Modes.a11y && contextMenuController.isOpened())) {
+    if((!this.viewerWindowHandle && overlayCounter.overlaysActive > this.viewerDepth) || (Modes.a11y && contextMenuController.isOpened())) {
       return;
     }
 
     const key = e.key;
+    // The window player owns the unmodified arrows. Alt+arrows still page through the album.
+    if(this.isDetachedWindow && this.videoPlayer && this.windowToolsEnabled && !e.altKey && !e.ctrlKey && !e.metaKey &&
+      (key === 'ArrowLeft' || key === 'ArrowRight')) return;
+    if(this.viewerWindowHandle && key === 'Escape') {
+      if(isFullScreen(this.wholeDiv.ownerDocument)) {
+        return;
+      }
+      if(contextMenuController.isOpened()) {
+        contextMenuController.close();
+        cancelEvent(e);
+        return;
+      }
+      cancelEvent(e);
+      void this.close();
+      return;
+    }
 
     const inlineKeys = getInlineArrowKeys();
     // * with the layer a focused slider (the seek bar, the volume, the zoom) steps by the arrows, which are not paging
@@ -1251,7 +1560,8 @@ export default class AppMediaViewerBase<
       !this.isZooming && this.buttons.prev.click();
     } else if(key === '-' || key === '=') {
       if(this.ctrlKeyDown) {
-        this.addZoomStep(key === '=');
+        if(this.windowToolsEnabled) this.stepWindowZoom(key === '=' ? 1 : -1);
+        else this.addZoomStep(key === '=');
       }
     } else {
       good = false;
@@ -1267,7 +1577,7 @@ export default class AppMediaViewerBase<
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
-    if(overlayCounter.overlaysActive > 1) {
+    if(!this.viewerWindowHandle && overlayCounter.overlaysActive > this.viewerDepth) {
       return;
     }
 
@@ -1377,7 +1687,7 @@ export default class AppMediaViewerBase<
     }
     if(closing) {
       void mover.offsetLeft; // reflow
-      await doubleRaf();
+      await (this.viewerWindowHandle ? doubleNodeFrame(() => this.wholeDiv) : doubleRaf());
     }
 
     const wasActive = fromRight !== 0;
@@ -1485,7 +1795,7 @@ export default class AppMediaViewerBase<
 
     if(wasActive) {
       // * the next one comes in from the inline end
-      left = (fromRight === 1) !== isDocumentRTL() ? windowSize.width : -containerRect.width;
+      left = (fromRight === 1) !== isDocumentRTL() ? this.viewerSize.width : -containerRect.width;
       top = containerRect.top;
     } else {
       left = rect.left;
@@ -1811,7 +2121,7 @@ export default class AppMediaViewerBase<
     // await new Promise((resolve) => setTimeout(resolve, 0));
     // await new Promise((resolve) => window.requestAnimationFrame(resolve));
     // * одного RAF'а недостаточно, иногда анимация с одним не срабатывает (преимущественно на мобильных)
-    await doubleRaf();
+    await (this.viewerWindowHandle ? doubleNodeFrame(() => this.wholeDiv) : doubleRaf());
 
     // чтобы проверить установленную позицию - раскомментировать
     // throw '';
@@ -2010,7 +2320,7 @@ export default class AppMediaViewerBase<
   }
 
   protected moveTheMover(mover: HTMLElement, toLeft = true) {
-    const windowW = windowSize.width;
+    const windowW = this.viewerSize.width;
 
     this.removeCenterFromMover(mover);
 
@@ -2147,6 +2457,7 @@ export default class AppMediaViewerBase<
     return Promise.resolve(wrapTitlePromise).then((title) => {
       if(this.author.avatarEl === newAvatar) {
         replaceContent(this.author.nameEl, title);
+        this.viewerWindowHandle?.setTitle(title.textContent);
       }
     });
   }
@@ -2175,11 +2486,11 @@ export default class AppMediaViewerBase<
   }
 
   protected getLayoutReserves(): {top: number, bottom: number} {
-    if(mediaSizes.isMobile) {
+    if(this.isMobileLayout || (this.windowToolsEnabled && this.wholeDiv.classList.contains('is-external-window'))) {
       return {top: RESERVE_TOP_MOBILE, bottom: RESERVE_BOTTOM_MOBILE};
     }
 
-    return {top: RESERVE_TOP_DESKTOP, bottom: RESERVE_BOTTOM_DESKTOP + this.getBottomChromeHeight()};
+    return {top: this.isDetachedWindow ? 56 : RESERVE_TOP_DESKTOP, bottom: RESERVE_BOTTOM_DESKTOP + this.getBottomChromeHeight()};
   }
 
   /**
@@ -2204,6 +2515,10 @@ export default class AppMediaViewerBase<
     if(mover && mover.classList.contains('center')) {
       this.refitMediaToViewport();
       this.applyCenterStyles(mover);
+      if(this.isDetachedWindow) {
+        this.initialContentRect = undefined;
+        if(this.isRotated() || this.isZooming) this.applyMoversTransform();
+      }
     }
   };
 
@@ -2225,7 +2540,7 @@ export default class AppMediaViewerBase<
     const h = parseFloat(media.style.height);
     if(!w || !h) return;
     const {width: boxW, height: boxH} = this.mediaBoxSize;
-    const noZoom = !mediaSizes.isMobile;
+    const noZoom = !this.isMobileLayout && !this.windowVideo;
     const fit = calcImageInBox(w, h, boxW, boxH, noZoom);
     media.style.width = `${fit.width}px`;
     media.style.height = `${fit.height}px`;
@@ -2248,7 +2563,7 @@ export default class AppMediaViewerBase<
     // width/height assigned by openMedia / refit). On desktop, leave width/
     // height alone — they're set in px by openMedia at open time and kept in
     // sync with viewport changes by refitMediaToViewport.
-    if(mediaSizes.isMobile) {
+    if(this.windowVideo || this.isMobileLayout) {
       s.width = '100%';
       s.height = '100%';
     }
@@ -2268,7 +2583,7 @@ export default class AppMediaViewerBase<
   }
 
   protected get mediaBoxSize(): MediaSize {
-    const {width, height} = windowSize;
+    const {width, height} = this.viewerSize;
     const {top, bottom} = this.getLayoutReserves();
     return new MediaSize(
       width,
@@ -2325,6 +2640,7 @@ export default class AppMediaViewerBase<
 
   protected async _openMedia({
     media,
+    external,
     mediaThumbnail,
     timestamp,
     fromId,
@@ -2342,7 +2658,6 @@ export default class AppMediaViewerBase<
     noAuthor,
     liveStreamAccount
   }: {
-    media: MyDocument | MyPhoto | InputGroupCall.inputGroupCall,
     mediaThumbnail?: string,
     timestamp: number,
     fromId: PeerId | string,
@@ -2361,12 +2676,19 @@ export default class AppMediaViewerBase<
     // * the account a live stream is watched on: the tab may show another one by now
     liveStreamAccount?: ActiveAccountNumber
     /* , needLoadMore = true */
-  }) {
+  } & ({
+    media: MyDocument | MyPhoto | InputGroupCall.inputGroupCall,
+    external?: never
+  } | {
+    media?: never,
+    external: ExternalMedia
+  })) {
     if(this.setMoverPromise) return this.setMoverPromise;
 
-    const isLiveStream = media._ === 'inputGroupCall';
-    const isDocument = media._ === 'document';
-    const isVideo = isDocument && media.mime_type && ((['video', 'gif'] as MyDocument['type'][]).includes(media.type) || media.mime_type.indexOf('video/') === 0);
+    const isLiveStream = media?._ === 'inputGroupCall';
+    const isDocument = media?._ === 'document';
+    const isAudio = !!external?.audio;
+    const isVideo = isAudio || external?.video || isDocument && media.mime_type && ((['video', 'gif'] as MyDocument['type'][]).includes(media.type) || media.mime_type.indexOf('video/') === 0);
     let isHlsStream: boolean;
 
     this.log('openMedia', media, fromId, prevTargets, nextTargets, isLiveStream, isDocument, isVideo);
@@ -2396,10 +2718,25 @@ export default class AppMediaViewerBase<
     // its player chrome, so the controls bar is hidden while rotated (see
     // updateVideoControlsLock) — same as zoom. Live streams are excluded (they're
     // full-bleed / PiP and have no still frame to straighten).
-    this.buttons.rotate.classList.toggle('hide', isLiveStream);
+    this.buttons.rotate.classList.toggle('hide', isLiveStream || isAudio);
+    this.buttons.zoomin.classList.toggle('hide', isAudio);
+    this.wholeDiv.classList.toggle('is-audio', isAudio);
+
+    const wasActive = fromRight !== 0;
+    if(!wasActive && !this.viewerWindowHandle) {
+      this.viewerWindowHandle = acquireMediaViewerWindow({
+        onCloseWindow: () => this.closeDetached(false),
+        onReplace: () => this.closeDetached(false)
+      });
+    }
+
+    this.updateWindowTools(!!external, !!isVideo, !isAudio && !isLiveStream);
+    if(external) {
+      this.viewerWindowHandle?.setTitle(external.name);
+    }
 
     const container = this.content.media;
-    const useContainerAsTarget = !target || target === container;
+    const useContainerAsTarget = !target || target === container || !!this.viewerWindowHandle;
     if(useContainerAsTarget) target = container;
 
     this.target = {element: target} as any;
@@ -2412,7 +2749,7 @@ export default class AppMediaViewerBase<
     }
 
     let changeQualityOptionsPromise: Promise<void>;
-    if(media._ === 'document')
+    if(media?._ === 'document')
       changeQualityOptionsPromise = this.loadQualityLevelsDownloadOptions(media, tempId);
     else
       changeQualityOptionsPromise = Promise.resolve(this.removeQualityOptions());
@@ -2431,10 +2768,25 @@ export default class AppMediaViewerBase<
       this.moversContainer.classList.remove('no-transition');
     }
 
-    const wasActive = fromRight !== 0;
     if(wasActive) {
       this.moveTheMover(this.content.mover, (fromRight === 1) !== isDocumentRTL());
       this.setNewMover();
+    } else if(this.viewerWindowHandle) {
+      this.setGlobalListeners();
+
+      if(!this.wholeDiv.parentElement) {
+        this.viewerWindowHandle.document.body.append(this.wholeDiv);
+        void this.wholeDiv.offsetLeft; // reflow
+      }
+
+      this.toggleWholeActive(true);
+      this.viewerWindowHandle.focus();
+      const middleware = this.middlewareHelper.get();
+      this.viewerWindowHandle.window.requestAnimationFrame(() => {
+        if(middleware()) {
+          this.applyLayoutVariables();
+        }
+      });
     } else {
       this.navigationItem = {
         type: 'media',
@@ -2494,7 +2846,9 @@ export default class AppMediaViewerBase<
     const mover = this.content.mover;
 
     const mediaBoxSize = this.mediaBoxSize;
-    const mediaSize: MediaSize = isLiveStream ? new MediaSize(1080, 608) : undefined;
+    const mediaSize: MediaSize = isAudio ?
+      new MediaSize(Math.min(mediaBoxSize.width, 960), Math.min(mediaBoxSize.height, 640)) :
+      external || isLiveStream ? new MediaSize(1080, 608) : undefined;
     const documentSize = isDocument ? getMediaViewerDocumentSize(media as MyDocument) : undefined;
     const documentPhotoSize = documentSize ? choosePhotoSize(
       media as MyDocument,
@@ -2504,7 +2858,7 @@ export default class AppMediaViewerBase<
       true
     ) : undefined;
     let thumbPromise: Promise<any> = Promise.resolve();
-    const size = setAttachmentSize(isLiveStream ? {
+    const size = setAttachmentSize(external || isLiveStream ? {
       boxWidth: mediaBoxSize.width,
       boxHeight: mediaBoxSize.height,
       element: container,
@@ -2514,13 +2868,13 @@ export default class AppMediaViewerBase<
       element: container,
       boxWidth: mediaBoxSize.width,
       boxHeight: mediaBoxSize.height,
-      noZoom: mediaSizes.isMobile ? false : true,
+      noZoom: this.isMobileLayout ? false : true,
       pushDocumentSize: !!(isDocument && media.w && media.h),
       photoSize: documentPhotoSize,
       size: documentSize
     }).photoSize;
 
-    const isVideoWithPlayer = isLiveStream || (isVideo && (media as MyDocument).type !== 'gif');
+    const isVideoWithPlayer = isLiveStream || (isVideo && (media as MyDocument)?.type !== 'gif');
     if(isVideoWithPlayer) {
       const currentWidth = parseFloat(container.style.width);
       if(currentWidth > 0 && currentWidth < VIDEO_MIN_WIDTH) {
@@ -2536,7 +2890,7 @@ export default class AppMediaViewerBase<
         container.style.height = newHeight + 'px';
       }
     }
-    if(useContainerAsTarget && !isLiveStream) {
+    if(useContainerAsTarget && !isLiveStream && !external) {
       const cacheContext = await this.managers.thumbsStorage.getCacheContext(media, size?.type);
       // * a video's box is sized from the document itself, and its full context is the video file -
       // * no picture: an <img> of it is a broken image. Its own thumbnails stand in for it instead
@@ -2566,9 +2920,37 @@ export default class AppMediaViewerBase<
       if(img) {
         img.classList.add('thumbnail');
         // * a stand-in until the picture comes: nothing to read out
-        if(img instanceof HTMLImageElement) img.alt = '';
+        if(img.tagName === 'IMG') (img as HTMLImageElement).alt = '';
         container.append(img);
       }
+    }
+
+    let externalThumbSettled = false;
+    if(useContainerAsTarget && external?.thumbnail) {
+      const thumbImg = new Image();
+      thumbImg.alt = '';
+      thumbImg.classList.add('thumbnail');
+      const loadThumb = renderImageFromUrlPromise(thumbImg, external.thumbnail, false).then(() => {
+        if(externalThumbSettled || this.tempId !== tempId) return;
+        if(thumbImg.naturalWidth && thumbImg.naturalHeight) {
+          const fit = calcImageInBox(
+            thumbImg.naturalWidth,
+            thumbImg.naturalHeight,
+            mediaBoxSize.width,
+            mediaBoxSize.height,
+            false
+          );
+          container.style.width = fit.width + 'px';
+          container.style.height = fit.height + 'px';
+          container.append(thumbImg);
+        }
+      }).catch(() => {});
+      thumbPromise = Promise.race([
+        loadThumb,
+        new Promise<void>((resolve) => window.setTimeout(resolve, 60))
+      ]).then(() => {
+        externalThumbSettled = true;
+      });
     }
 
     if(isLiveStream) {
@@ -2596,13 +2978,54 @@ export default class AppMediaViewerBase<
       target = target.querySelector('img, video') || target;
     } */
 
-    const supportsStreaming: boolean = !!(isDocument && media.supportsStreaming);
+    const supportsStreaming: boolean = !!external || !!(isDocument && media.supportsStreaming);
     const preloader = isLiveStream ? undefined : supportsStreaming ? this.preloaderStreamable : this.preloader;
 
     const getCacheContext = (type = size?.type) => {
       if(isLiveStream) return {url: getRtmpStreamUrl(media, liveStreamAccount)};
       if(isHlsStream && apiManagerProxy.isServiceWorkerOnline()) return {url: getDocumentURL(media as MyDocument, {supportsHlsStreaming: true})};
       return this.managers.thumbsStorage.getCacheContext(media, type);
+    };
+
+    // External slides have no Telegram file, cache entry or known dimensions.
+    // Fit them once metadata arrives, after the opening transition has settled.
+    const bindExternal = (
+      element: HTMLImageElement | HTMLVideoElement,
+      animated: Promise<unknown>,
+      onReady?: () => void
+    ) => {
+      const controller = new AbortController();
+      mover.middlewareHelper.get().onClean(() => controller.abort());
+      const current = () => this.tempId === tempId && !controller.signal.aborted;
+      const image = element.tagName === 'IMG';
+      element.addEventListener(image ? 'load' : 'loadedmetadata', async() => {
+        if(image && typeof (element as HTMLImageElement).decode === 'function') {
+          await (element as HTMLImageElement).decode().catch(() => {});
+        }
+        await animated;
+        if(!current()) return;
+        const width = image ? (element as HTMLImageElement).naturalWidth : (element as HTMLVideoElement).videoWidth;
+        const height = image ? (element as HTMLImageElement).naturalHeight : (element as HTMLVideoElement).videoHeight;
+        if(width && height) {
+          const scale = image ? 1 : Math.max(1, VIDEO_MIN_WIDTH / width);
+          container.style.width = width * scale + 'px';
+          container.style.height = height * scale + 'px';
+          this.applyLayoutVariables();
+        }
+        onReady?.();
+        const enableCopy = () => {
+          if(current()) this.windowTools?.copy.removeAttribute('disabled');
+        };
+        if(image || (element as HTMLVideoElement).readyState >= 2) enableCopy();
+        else element.addEventListener('loadeddata', enableCopy, {once: true});
+        if(image) preloader.detach();
+      }, {once: true});
+      external.bind(element, controller.signal, () => {
+        if(!current()) return;
+        preloader.detach();
+        toastNew({langPackKey: 'Drive.PreviewError'});
+        void this.closeWhenIdle();
+      });
     };
 
     let setMoverPromise: Promise<void>;
@@ -2612,7 +3035,16 @@ export default class AppMediaViewerBase<
       const useController = /* isLiveStream ||  */message && (media as MyDocument).type !== 'gif';
       const video = /* useController ?
         appMediaPlaybackController.addMedia(message, false, true) as HTMLVideoElement :
-         */createVideo({pip: useController || isLiveStream, middleware});
+         */createVideo({pip: !isAudio && (useController || isLiveStream || !!external), middleware});
+
+      if(isAudio) {
+        video.dataset.mediaKind = 'audio';
+        video.addEventListener('ended', () => {
+          if(this.tempId === tempId && !video.loop && this.listLoader.next.length) {
+            this.buttons.next.click();
+          }
+        });
+      }
 
       if(isLiveStream) {
         video.ignoreLeak = true;
@@ -2647,13 +3079,13 @@ export default class AppMediaViewerBase<
         video.autoplay = true;
         // }
 
-        if(media._ === 'inputGroupCall') {
+        if(external || media?._ === 'inputGroupCall') {
           video.autoplay = true;
-        } else if(media.type === 'gif') {
+        } else if(isDocument && media.type === 'gif') {
           video.muted = true;
           video.autoplay = true;
           video.loop = true;
-        } else if(media.duration < 60) {
+        } else if(isDocument && media.duration < 60) {
           video.loop = true;
         }
 
@@ -2688,26 +3120,27 @@ export default class AppMediaViewerBase<
         };
 
         const createPlayer = async() => {
-          if((media as MyDocument).type === 'gif') {
+          if((media as MyDocument)?.type === 'gif') {
             return;
           }
 
           const readyPromise = Promise.all([canPlayThrough, onAnimationEnd]);
-          if(!isLiveStream) { // should display interface for live streams instantly
+          if(!isLiveStream && !isAudio) { // should display interface for live streams and audio instantly
             await readyPromise;
             if(this.tempId !== tempId) {
               return;
             }
           }
 
-          const storyboard = prepareStoryboard({
+          const storyboard = external ? undefined : prepareStoryboard({
             message: message as Message.message,
             middleware: this.middlewareHelper.get()
           });
 
           // const play = useController ? appMediaPlaybackController.willBePlayedMedia === video : true;
-          const play = !isLiveStream;
+          const play = !isLiveStream && (!isAudio || video.readyState >= video.HAVE_CURRENT_DATA);
           const player = this.videoPlayer = new VideoPlayer({
+            windowFeedback: this.isDetachedWindow && !isLiveStream && !isAudio ? this.showWindowFeedback : undefined,
             videoTimestamps: this.videoTimestamps,
             video,
             play,
@@ -2715,6 +3148,11 @@ export default class AppMediaViewerBase<
             // * shown while the video's own is unknown (a stream's is Infinity till its metadata)
             duration: isDocument ? (media as MyDocument).duration : undefined,
             live: isLiveStream,
+            audio: isAudio,
+            hasPrev: this.listLoader.previous.length > 0,
+            hasNext: this.listLoader.next.length > 0,
+            onPrev: () => this.buttons.prev.click(),
+            onNext: () => this.buttons.next.click(),
             width: mediaSize?.width,
             height: mediaSize?.height,
             onMenuToggle: (open) => {
@@ -2770,6 +3208,7 @@ export default class AppMediaViewerBase<
               this.close();
             },
             listenKeyboardEvents: 'always',
+            keyboardOverlayDepth: this.viewerWindowHandle ? Infinity : this.viewerDepth,
             useGlobalVolume: 'auto',
             storyboard
           });
@@ -2790,7 +3229,7 @@ export default class AppMediaViewerBase<
             this.videoPlayer = undefined;
           }, {once: true});
 
-          if(this.isZooming || this.isRotated()) {
+          if(!this.windowVideo && (this.isZooming || this.isRotated())) {
             this.videoPlayer.lockControls(false);
           } else if(isLiveStream) {
             // Lock hidden (not shown) during the open animation. Otherwise the
@@ -2841,7 +3280,7 @@ export default class AppMediaViewerBase<
               preloader?.detach();
               video.parentElement.classList.remove('is-buffering');
 
-              if(!this.isZooming) {
+              if(!this.isZooming && !isAudio) {
                 // Defer unlocking until the open animation settles. For live
                 // streams canplay can fire mid-animation; unlocking right away
                 // would show controls inside the still-animating aspecter/mover
@@ -2862,6 +3301,12 @@ export default class AppMediaViewerBase<
           });
 
           attachCanPlay();
+        }
+
+        if(external) {
+          bindExternal(video, onAnimationEnd);
+          void createPlayer();
+          return;
         }
 
         // if(!video.src || media.url !== video.src) {
@@ -2961,6 +3406,36 @@ export default class AppMediaViewerBase<
       });
 
       setMoverPromise = thumbPromise.then(set);
+    } else if(external) {
+      const set = () => this.setMoverToTarget(target, false, fromRight).then(({onAnimationEnd}) => {
+        // Keep the full image off-DOM with empty alt until decoded (matching native WebK photos),
+        // so the browser never renders a broken-image box or filename text over the thumbnail.
+        const image = new Image();
+        image.alt = '';
+        let loaded = false;
+        onAnimationEnd.then(() => {
+          if(!loaded && this.tempId === tempId) {
+            preloader.attach(mover, true);
+          }
+        });
+        bindExternal(image, onAnimationEnd, () => {
+          this.externalImage = image;
+          loaded = true;
+          const div = mover.firstElementChild?.classList.contains('media-viewer-aspecter') ?
+            mover.firstElementChild :
+            mover;
+          const haveImage = ['CANVAS', 'IMG'].includes(div.firstElementChild?.tagName) ?
+            div.firstElementChild as HTMLElement :
+            null;
+          if(haveImage?.isConnected) {
+            haveImage.replaceWith(image);
+          } else {
+            div.append(image);
+          }
+        });
+      });
+
+      setMoverPromise = thumbPromise.then(set);
     } else {
       const set = () => this.setMoverToTarget(target, false, fromRight).then(({onAnimationEnd}) => {
       // return; // set and don't move
@@ -3025,7 +3500,7 @@ export default class AppMediaViewerBase<
               this.updateMediaSource(target, url, 'img');
               this.updateMediaSource(mover, url, 'img');
 
-              if(mediaSizes.isMobile) {
+              if(this.isMobileLayout) {
                 const imgs = mover.querySelectorAll('img');
                 imgs.forEach((img) => {
                   img.classList.remove('thumbnail'); // может здесь это вообще не нужно

@@ -6,8 +6,11 @@ function createDriveStorage(userData, safeStorage) {
   const directory = path.join(userData, 'Guangya');
   const file = (key) => path.join(directory, key + '.bin');
 
-  function checkEncryption() {
-    if(!safeStorage.isEncryptionAvailable() ||
+  async function checkEncryption() {
+    const available = typeof safeStorage.isAsyncEncryptionAvailable === 'function' ?
+      await safeStorage.isAsyncEncryptionAvailable() :
+      safeStorage.isEncryptionAvailable();
+    if(!available ||
       (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
       throw new Error('Encryption unavailable');
     }
@@ -22,14 +25,14 @@ function createDriveStorage(userData, safeStorage) {
         if(error.code === 'ENOENT') return;
         throw error;
       }
-      checkEncryption();
+      await checkEncryption();
       const {result} = await safeStorage.decryptStringAsync(bytes);
       const saved = JSON.parse(result);
       if(saved.key !== key || !saved.device || !saved.access_token) throw new Error('Invalid drive account');
       return saved;
     },
     async save(key, session) {
-      checkEncryption();
+      await checkEncryption();
       const bytes = await safeStorage.encryptStringAsync(JSON.stringify({key, ...session}));
       await mkdir(directory, {recursive: true});
       const temp = file(key) + '.tmp';

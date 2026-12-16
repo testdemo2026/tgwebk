@@ -25,7 +25,7 @@ import ButtonIcon from '@components/buttonIcon';
 import Button from '@components/button';
 import Icon from '@components/icon';
 import setCurrentTime from '@helpers/dom/setCurrentTime';
-import {i18n} from '@lib/langPack';
+import I18n, {i18n} from '@lib/langPack';
 import iconButtonLabel from '@helpers/dom/iconButtonLabel';
 import {numberThousandSplitterForWatching} from '@helpers/number/numberThousandSplitter';
 import createCanvasStream from '@helpers/canvas/createCanvasStream';
@@ -79,8 +79,14 @@ export default class VideoPlayer extends ControlsHover {
   protected onFullScreen: (active: boolean) => void;
   protected onFullScreenToPip: () => void;
 
+  private windowFeedback?: (icon: Icon, text?: string, duration?: number) => void;
   protected canPause: boolean;
   protected canSeek: boolean;
+  protected audio: boolean;
+  protected onPrev?: () => void;
+  protected onNext?: () => void;
+  protected hasPrev?: boolean;
+  protected hasNext?: boolean;
 
   protected _inPip = false;
 
@@ -92,6 +98,7 @@ export default class VideoPlayer extends ControlsHover {
   protected debouncePipTime: number;
   public emptyPipVideoSource: CanvasImageSource;
 
+  private keyboardOverlayDepth: number;
   protected listenKeyboardEvents: 'always' | 'fullscreen';
   protected hadContainer: boolean;
   protected useGlobalVolume: VolumeSelector['useGlobalVolume'];
@@ -120,12 +127,19 @@ export default class VideoPlayer extends ControlsHover {
     onPip,
     onPipClose,
     listenKeyboardEvents,
+    windowFeedback,
+    keyboardOverlayDepth = 1,
     useGlobalVolume,
     onVolumeChange,
     onFullScreen,
     onFullScreenToPip,
     shouldEnableSoundOnClick,
-    storyboard
+    storyboard,
+    audio,
+    onPrev,
+    onNext,
+    hasPrev,
+    hasNext
   }: {
     video: HTMLVideoElement,
     container?: HTMLElement,
@@ -141,12 +155,19 @@ export default class VideoPlayer extends ControlsHover {
     onPip?: VideoPlayer['onPip'],
     onPipClose?: VideoPlayer['onPipClose'],
     listenKeyboardEvents?: VideoPlayer['listenKeyboardEvents'],
+    windowFeedback?: VideoPlayer['windowFeedback'],
+    keyboardOverlayDepth?: number,
     useGlobalVolume?: VolumeSelector['useGlobalVolume'],
     onVolumeChange?: VideoPlayer['onVolumeChange'],
     onFullScreen?: (active: boolean) => void,
     onFullScreenToPip?: VideoPlayer['onFullScreenToPip'],
     shouldEnableSoundOnClick?: VideoPlayer['shouldEnableSoundOnClick'],
-    storyboard?: Parameters<typeof createPreview>[0]['storyboard']
+    storyboard?: Parameters<typeof createPreview>[0]['storyboard'],
+    audio?: boolean,
+    onPrev?: () => void,
+    onNext?: () => void,
+    hasPrev?: boolean,
+    hasNext?: boolean
   }) {
     super();
 
@@ -155,6 +176,14 @@ export default class VideoPlayer extends ControlsHover {
     this.wrapper = container ?? document.createElement('div');
     this.wrapper.classList.add('ckin__player');
     this.live = live;
+    this.audio = !!audio;
+    this.onPrev = onPrev;
+    this.onNext = onNext;
+    this.hasPrev = hasPrev;
+    this.hasNext = hasNext;
+    if(this.audio) {
+      this.wrapper.classList.add('ckin__audio');
+    }
     this.canPause = !live;
     this.canSeek = !live;
     this._width = width;
@@ -169,6 +198,8 @@ export default class VideoPlayer extends ControlsHover {
     this.onFullScreenToPip = onFullScreenToPip;
 
     this.listenKeyboardEvents = listenKeyboardEvents;
+    this.windowFeedback = windowFeedback;
+    this.keyboardOverlayDepth = keyboardOverlayDepth;
     this.hadContainer = !!container;
     this.useGlobalVolume = useGlobalVolume;
     this.shouldEnableSoundOnClick = shouldEnableSoundOnClick;
@@ -191,7 +222,10 @@ export default class VideoPlayer extends ControlsHover {
       element: this.wrapper,
       listenerSetter: this.listenerSetter,
       canHideControls: () => {
+        if(this.audio) return false;
         if(this.video.paused) return false;
+        if(this.controls?.matches(':hover')) return false;
+        if(this.progress?.mousedown || this.volumeSelector?.mousedown) return false;
         if(this.playbackRateButton?.controls.isMenuOpen()) return false;
         if(this.qualityLevelsButton?.controls.isMenuOpen()) return false;
 
@@ -232,11 +266,17 @@ export default class VideoPlayer extends ControlsHover {
         videoTimestamps,
         withTime: true,
         appendToTimeElement: this.preview?.element,
+        onScrubTime: windowFeedback && ((time) => windowFeedback('play_filled', toHHMMSS(time | 0))),
         onSeekStart: () => {
           this.wrapper.classList.add('is-seeking');
         },
         onSeekEnd: () => {
           this.wrapper.classList.remove('is-seeking');
+          if(!this.wrapper.matches(':hover')) {
+            this.hideControls(true, 400);
+          } else {
+            this.showControls();
+          }
         },
         onHover: (value) => {
           if(this.previewParams) {
@@ -258,6 +298,10 @@ export default class VideoPlayer extends ControlsHover {
         duration
       });
       controls.prepend(this.progress.container);
+    }
+
+    if(this.audio) {
+      this.lockControls(true);
     }
 
     if(play/*  && video.paused */) {
@@ -291,12 +335,15 @@ export default class VideoPlayer extends ControlsHover {
     }
 
     this.wrapper.classList.toggle('is-playing', isPlaying);
+    // An autoplaying stream can fire play before the controls are mounted.
+    if(this.windowFeedback && isPlaying) this.wrapper.classList.add('played');
     // * the icon comes after the button is made: its name comes with it
     const icon: Icon = isPlaying ? 'pause_filled' : 'play_filled';
     const label = iconButtonLabel(icon);
     this.toggles.forEach((toggle) => {
       toggle.replaceChildren(Icon(icon));
       toggle.setAttribute('aria-label', label);
+      if(this.windowFeedback) toggle.title = label;
     });
   }
 
@@ -315,7 +362,21 @@ export default class VideoPlayer extends ControlsHover {
 
     const onPlayCallbacks: (() => void)[] = [], onPauseCallbacks: (() => void)[] = [];
     if(skin === 'default') {
-      if(this.canPause) {
+      if(this.audio) {
+        const stage = document.createElement('div');
+        stage.className = 'ckin__audio-stage';
+        const disc = document.createElement('div');
+        disc.className = 'ckin__audio-disc';
+        const label = document.createElement('div');
+        label.className = 'ckin__audio-label';
+        label.append(Icon('music_filled'));
+        disc.append(label);
+        stage.append(disc);
+        wrapper.firstElementChild.after(stage);
+        attachClickEvent(stage, () => {
+          this.togglePlay();
+        }, {listenerSetter: this.listenerSetter});
+      } else if(this.canPause) {
         const mainToggle = this.mainToggle = Button(`${skin}__button--big toggle`, {noRipple: true, icon: 'play_filled'});
         wrapper.firstElementChild.after(mainToggle);
       }
@@ -327,20 +388,43 @@ export default class VideoPlayer extends ControlsHover {
         const leftToggle = ButtonIcon(` ${skin}__button toggle`, {noRipple: true, ariaLabel: 'Play'});
         leftControls.prepend(leftToggle);
         this.toggles = [leftToggle];
+        if(this.audio) {
+          const prevButton = ButtonIcon(`fast_rewind_filled ${skin}__button ckin__audio-nav`, {noRipple: true, ariaLabel: 'Downloads.Previous'});
+          const nextButton = ButtonIcon(`fast_forward_filled ${skin}__button ckin__audio-nav`, {noRipple: true, ariaLabel: 'Downloads.Next'});
+          prevButton.disabled = !this.hasPrev;
+          nextButton.disabled = !this.hasNext;
+          attachClickEvent(prevButton, () => this.onPrev?.(), {listenerSetter: this.listenerSetter});
+          attachClickEvent(nextButton, () => this.onNext?.(), {listenerSetter: this.listenerSetter});
+          leftToggle.after(prevButton, nextButton);
+        }
       }
 
       const rightControls = wrapper.querySelector('.right-controls') as HTMLElement;
       if(!live) {
         this.playbackRateButton = createPlaybackRateButton({skin: this.skin, onMenuToggle: this.onMenuToggle});
       }
-      if(!IS_MOBILE && document.pictureInPictureEnabled) {
+      let loopButton: HTMLElement;
+      if(this.audio) {
+        this.video.loop = appMediaPlaybackController.loop;
+        loopButton = ButtonIcon(`${this.video.loop ? 'audio_repeat_single' : 'audio_repeat'} ${skin}__button ckin__audio-loop`, {noRipple: true});
+        loopButton.classList.toggle('is-active', this.video.loop);
+        attachClickEvent(loopButton, () => {
+          const nextLoop = !this.video.loop;
+          this.video.loop = nextLoop;
+          appMediaPlaybackController.loop = nextLoop;
+          loopButton.replaceChildren(Icon(nextLoop ? 'audio_repeat_single' : 'audio_repeat'));
+          loopButton.classList.toggle('is-active', nextLoop);
+        }, {listenerSetter: this.listenerSetter});
+      }
+      if(!this.audio && !IS_MOBILE && document.pictureInPictureEnabled) {
         this.pipButton = ButtonIcon(`pip ${skin}__button`, {noRipple: true, ariaLabel: 'PictureInPicture'});
       }
-      const fullScreenButton = ButtonIcon(` ${skin}__button`, {noRipple: true});
+      const fullScreenButton = !this.audio ? ButtonIcon(` ${skin}__button`, {noRipple: true}) : undefined;
 
       rightControls.append(...[
         this.playbackRateButton?.element,
-        this.createQualityLevelsButton(),
+        loopButton,
+        !this.audio ? this.createQualityLevelsButton() : undefined,
         this.pipButton,
         fullScreenButton
       ].filter(Boolean));
@@ -379,20 +463,29 @@ export default class VideoPlayer extends ControlsHover {
         this.addPipListeners(video);
       }
 
+      if(this.windowFeedback) this.installWindowControls();
       if(!IS_TOUCH_SUPPORTED) {
         if(this.canPause) {
-          attachClickEvent(video, () => {
+          let pendingClick: number;
+          listenerSetter.addCleanup(() => clearTimeout(pendingClick));
+          attachClickEvent(video, (event) => {
             if(this.checkInteraction() || video.dataset.wasChangingSpeed) {
               return;
             }
 
-            this.togglePlay();
+            // A double click belongs to fullscreen, without a pause/play round trip.
+            if(this.windowFeedback) {
+              clearTimeout(pendingClick);
+              if(event.detail < 2) pendingClick = window.setTimeout(() => this.togglePlay(), 210);
+            } else this.togglePlay();
           }, {listenerSetter: this.listenerSetter});
         }
 
-        if(this.listenKeyboardEvents) listenerSetter.add(getAppWindow().document)('keydown', (e: KeyboardEvent) => {
+        const keyDoc = this.wrapper.ownerDocument || getAppWindow().document;
+        if(this.listenKeyboardEvents) listenerSetter.add(keyDoc)('keydown', (e: KeyboardEvent) => {
+          const isDetachedWindow = keyDoc !== getAppWindow().document;
           if(
-            overlayCounter.overlaysActive > 1 ||
+            (!isDetachedWindow && overlayCounter.overlaysActive > this.keyboardOverlayDepth) ||
             // * with the a11y layer a key a focused control or an open menu took is theirs, not the player's
             // * and Space on a focused button is a click, which cancelling the key would eat (the big play button
             // * has no click of its own: its Space is the player's; a link opens with Enter, so its Space is too)
@@ -400,7 +493,7 @@ export default class VideoPlayer extends ControlsHover {
               e.code === 'Space' && e.target !== this.mainToggle &&
               (e.target as HTMLElement).closest?.('button, select, textarea, input:not([type="range"])')
             ))) ||
-            getAppWindow().document.pictureInPictureElement === video ||
+            keyDoc.pictureInPictureElement === video ||
             (this.listenKeyboardEvents === 'fullscreen' && !this.isFullScreen())
           ) { // forward popup is active, etc
             return;
@@ -411,8 +504,11 @@ export default class VideoPlayer extends ControlsHover {
           // * the system's (the window's full screen and minimizing on a Mac), and Option types a character
           const isAlone = !e.ctrlKey && !e.metaKey && !e.altKey;
 
+          if(this.windowFeedback && (e.defaultPrevented || contextMenuController.isOpened() ||
+            (e.target as HTMLElement).closest?.('input:not([type="range"]), textarea, select, [contenteditable="true"]') ||
+            (key.startsWith('Arrow') && (e.target as HTMLElement).matches?.('input[type="range"]:focus-visible')))) return;
           let good = true;
-          if(code === 'KeyF' && isAlone) {
+          if(code === 'KeyF' && isAlone && !this.audio) {
             this.toggleFullScreen();
           } else if(code === 'KeyM' && isAlone) {
             appMediaPlaybackController.muted = !appMediaPlaybackController.muted;
@@ -421,9 +517,13 @@ export default class VideoPlayer extends ControlsHover {
           } else if(e.altKey && (code === 'Equal' || code === 'Minus') && this.canSeek) {
             const add = code === 'Equal' ? 1 : -1;
             this.playbackRateButton.controls.changeRateByAmount(add);
+          } else if(this.windowFeedback && isAlone && (key === 'ArrowUp' || key === 'ArrowDown')) {
+            this.stepVolume(key === 'ArrowUp' ? 1 : -1);
+          } else if(this.windowFeedback && isAlone && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+            this.seekWindow(key === 'ArrowRight' ? 5 : -5);
           } else if(wrapper.classList.contains('ckin__fullscreen') && (key === 'ArrowLeft' || key === 'ArrowRight') && this.canSeek) {
-            if(key === 'ArrowLeft') appMediaPlaybackController.seekBackward({action: 'seekbackward'});
-            else appMediaPlaybackController.seekForward({action: 'seekforward'});
+            if(key === 'ArrowLeft') appMediaPlaybackController.seekBackward({action: 'seekbackward'}, this.video);
+            else appMediaPlaybackController.seekForward({action: 'seekforward'}, this.video);
           } else {
             good = false;
           }
@@ -435,7 +535,7 @@ export default class VideoPlayer extends ControlsHover {
         });
       }
 
-      if(this.canPause) {
+      if(this.canPause && !this.audio) {
         this.speedDragHandler = createSpeedDragHandler({
           video: this.video,
           onShowSpeed: () => {
@@ -452,18 +552,20 @@ export default class VideoPlayer extends ControlsHover {
         });
       }
 
-      listenerSetter.add(video)('dblclick', () => {
-        if(!IS_TOUCH_SUPPORTED) {
+      if(fullScreenButton) {
+        listenerSetter.add(video)('dblclick', () => {
+          if(!IS_TOUCH_SUPPORTED) {
+            this.toggleFullScreen();
+          }
+        });
+
+        attachClickEvent(fullScreenButton, () => {
           this.toggleFullScreen();
-        }
-      });
+        }, {listenerSetter: this.listenerSetter});
 
-      attachClickEvent(fullScreenButton, () => {
-        this.toggleFullScreen();
-      }, {listenerSetter: this.listenerSetter});
-
-      addFullScreenListener(wrapper, () => this._onFullScreen(fullScreenButton), listenerSetter);
-      this._onFullScreen(fullScreenButton, true);
+        addFullScreenListener(wrapper, () => this._onFullScreen(fullScreenButton), listenerSetter);
+        this._onFullScreen(fullScreenButton, true);
+      }
 
       if(timeElapsed) {
         listenerSetter.add(video)('timeupdate', () => {
@@ -479,7 +581,7 @@ export default class VideoPlayer extends ControlsHover {
       const onPlay = () => {
         wrapper.classList.add('played');
 
-        if(!IS_TOUCH_SUPPORTED && !live) {
+        if(!IS_TOUCH_SUPPORTED && !live && !this.audio) {
           onPlayCallbacks.push(() => {
             this.hideControls(true);
           });
@@ -498,6 +600,9 @@ export default class VideoPlayer extends ControlsHover {
       });
 
       listenerSetter.add(appMediaPlaybackController)('playbackParams', () => {
+        if(this.video.playbackRate !== appMediaPlaybackController.playbackRate) {
+          this.video.playbackRate = appMediaPlaybackController.playbackRate;
+        }
         if(this.video.dataset.startedChangingSpeed) return;
         this.playbackRateButton.controls.setPlayBackRate(appMediaPlaybackController.playbackRate);
       });
@@ -589,7 +694,9 @@ export default class VideoPlayer extends ControlsHover {
         this.onFullScreenToPip?.();
       }
 
-      this.video.requestPictureInPicture();
+      void this.video.requestPictureInPicture().catch(() => {
+        this.windowFeedback?.('warning_filled', I18n.format('Drive.PreviewError', true), 2000);
+      });
       this.checkInteraction();
       return;
     }
@@ -602,7 +709,7 @@ export default class VideoPlayer extends ControlsHover {
       this.emptyPipVideo.playsInline = true;
       this.emptyPipVideo.style.position = 'absolute';
       this.emptyPipVideo.style.visibility = 'hidden';
-      getOverlayRoot().prepend(this.emptyPipVideo);
+      (this.wrapper.ownerDocument?.body || getOverlayRoot()).prepend(this.emptyPipVideo);
       this.emptyPipVideo.srcObject = createCanvasStream({width, height, image: this.emptyPipVideoSource});
       this.addPipListeners(this.emptyPipVideo);
     }
@@ -614,15 +721,99 @@ export default class VideoPlayer extends ControlsHover {
     emptyPipVideo.requestPictureInPicture();
 
     onMediaLoad(this.video).then(() => {
-      if(getAppWindow().document.pictureInPictureElement === this.emptyPipVideo) {
-        getAppWindow().document.exitPictureInPicture();
+      const pipDoc = this.wrapper.ownerDocument || getAppWindow().document;
+      if(pipDoc.pictureInPictureElement === this.emptyPipVideo) {
+        pipDoc.exitPictureInPicture();
         this.video.requestPictureInPicture();
       }
     });
   };
 
+  private stepVolume(direction: number) {
+    const current = this.video.muted ? 0 : this.video.volume;
+    const volume = Math.max(0, Math.min(1, Math.round(current * 20 + direction) / 20));
+    appMediaPlaybackController.volume = volume;
+    appMediaPlaybackController.muted = volume === 0;
+  }
+
+  private seekWindow(seconds: number) {
+    const video = this.video;
+    if(!Number.isFinite(video.duration)) return;
+    const time = Math.max(0, Math.min(video.duration, video.currentTime + seconds));
+    setCurrentTime(video, time);
+    this.windowFeedback(seconds > 0 ? 'fast_forward_filled' : 'fast_rewind_filled', toHHMMSS(time | 0));
+    this.showControls();
+  }
+
+  private installWindowControls() {
+    const {video, listenerSetter, wrapper, windowFeedback} = this;
+    const volumeIcon = this.volumeSelector.btn;
+    const updateMuteTitle = () => {
+      volumeIcon.title = I18n.format(video.muted ? 'VoipUnmute' : 'Call.Mute', true);
+    };
+    updateMuteTitle();
+    listenerSetter.add(video)('volumechange', () => {
+      const percent = video.muted ? 0 : Math.round(video.volume * 100);
+      updateMuteTitle();
+      windowFeedback(percent ? 'volume_up_filled' : 'volume_off_filled', percent + '%');
+    });
+    listenerSetter.add(video)('ratechange', () => {
+      if(!video.dataset.startedChangingSpeed) windowFeedback('premium_speed_filled', video.playbackRate + '×');
+    });
+    let lastWheel = -Infinity;
+    listenerSetter.add(wrapper)('wheel', (e: WheelEvent) => {
+      if(e.ctrlKey || e.metaKey || !e.deltaY || (e.target as HTMLElement).closest('.btn-menu')) return;
+      e.preventDefault();
+      if(e.timeStamp - lastWheel < 45) return;
+      lastWheel = e.timeStamp;
+      this.stepVolume(e.deltaY < 0 ? 1 : -1);
+      this.showControls();
+    }, {passive: false});
+    if(this.playbackRateButton) {
+      const rate = this.playbackRateButton.element.querySelector<HTMLElement>('.btn-menu-toggle');
+      const updateRate = () => {
+        rate.dataset.speed = video.playbackRate + '×';
+        rate.title = I18n.format('AccDescr.PlaybackSpeed', true);
+        rate.setAttribute('aria-label', rate.title + ' ' + rate.dataset.speed);
+      };
+      updateRate();
+      listenerSetter.add(video)('ratechange', updateRate);
+    }
+    if(this.pipButton) this.pipButton.title = I18n.format('PictureInPicture', true);
+    const toggle = this.toggles[0];
+    const rewind = ButtonIcon('fast_rewind_filled default__button', {noRipple: true, ariaLabel: 'DocumentViewer.Rewind'});
+    const forward = ButtonIcon('fast_forward_filled default__button', {noRipple: true, ariaLabel: 'DocumentViewer.Forward'});
+    rewind.title = I18n.format('DocumentViewer.Rewind', true);
+    forward.title = I18n.format('DocumentViewer.Forward', true);
+    attachClickEvent(rewind, () => this.seekWindow(-5), {listenerSetter});
+    attachClickEvent(forward, () => this.seekWindow(5), {listenerSetter});
+    toggle.before(rewind);
+    toggle.after(forward);
+    const updateSeekButtons = () => {
+      const unknown = !Number.isFinite(video.duration);
+      rewind.disabled = unknown || video.currentTime <= 0;
+      forward.disabled = unknown || video.currentTime >= video.duration;
+    };
+    listenerSetter.add(video)('timeupdate', updateSeekButtons);
+    listenerSetter.add(video)('durationchange', updateSeekButtons);
+    updateSeekButtons();
+  }
+
   protected togglePlay(isPaused = this.video.paused) {
-    this.video[isPaused ? 'play' : 'pause']();
+    if(!this.windowFeedback) {
+      this.video[isPaused ? 'play' : 'pause']();
+      return;
+    }
+    if(isPaused) {
+      void this.video.play().then(() => {
+        if(!this.video.paused) this.windowFeedback?.('play_filled', '', 520);
+      }).catch((error) => {
+        if(error.name !== 'AbortError') this.windowFeedback?.('warning_filled', I18n.format('Drive.PreviewError', true), 2000);
+      });
+    } else {
+      this.video.pause();
+      this.windowFeedback?.('pause_filled', '', 520);
+    }
   }
 
   private buildControls() {
@@ -653,13 +844,15 @@ export default class VideoPlayer extends ControlsHover {
   }
 
   public cancelFullScreen() {
-    if(getFullScreenElement() === this.wrapper) {
+    const doc = this.wrapper.ownerDocument || document;
+    if(getFullScreenElement(doc) === this.wrapper) {
       this.toggleFullScreen();
     }
   }
 
   protected toggleFullScreen() {
     const player = this.wrapper;
+    const doc = player.ownerDocument || document;
 
     // * https://caniuse.com/#feat=fullscreen
     if(IS_APPLE_MOBILE) {
@@ -669,23 +862,13 @@ export default class VideoPlayer extends ControlsHover {
       return;
     }
 
-    if(!isFullScreen()) {
-      /* const videoParent = this.video.parentElement;
-      const videoWhichChild = whichChild(this.video);
-      const needVideoRemount = videoParent !== player;
-
-      if(needVideoRemount) {
-        this.videoParent = videoParent;
-        this.videoWhichChild = videoWhichChild;
-        player.prepend(this.video);
-      } */
-
+    if(!isFullScreen(doc)) {
       // Fullscreen genuinely can't be entered while the client is popped into a Document PiP window:
       // the Fullscreen API is disabled there by spec, AND Chrome won't carry the click's user-activation
       // from the PiP window over to the tab — so there's no single gesture that can fullscreen the tab's
       // video either. Rather than silently fail (or close PiP with nothing to show for it), tell the user
       // to return to the tab first. Outside PiP this branch is a no-op.
-      if(isClientPipOpen()) {
+      if(isClientPipOpen() && doc === getAppWindow().document) {
         toastNew({langPackKey: 'ClientPip.FullscreenHint'});
         return;
       }
@@ -693,19 +876,7 @@ export default class VideoPlayer extends ControlsHover {
       requestFullScreen(player);
       this.checkInteraction();
     } else {
-      /* if(this.videoParent) {
-        const {videoWhichChild, videoParent} = this;
-        if(!videoWhichChild) {
-          videoParent.prepend(this.video);
-        } else {
-          videoParent.insertBefore(this.video, videoParent.children[videoWhichChild]);
-        }
-
-        this.videoParent = null;
-        this.videoWhichChild = -1;
-      } */
-
-      cancelFullScreen();
+      cancelFullScreen(doc);
     }
   }
 
@@ -717,20 +888,21 @@ export default class VideoPlayer extends ControlsHover {
   }
 
   public isFullScreen() {
-    return isFullScreen();
+    return isFullScreen(this.wrapper.ownerDocument || document);
   }
 
   protected _onFullScreen(fullScreenButton: HTMLElement, noEvent?: boolean) {
-    const isFull = isFullScreen();
+    const isFull = this.isFullScreen();
     this.wrapper.classList.toggle('ckin__fullscreen', isFull);
     if(!isFull) {
       fullScreenButton.replaceChildren(Icon('fullscreen'));
-      fullScreenButton.setAttribute('title', 'Full Screen');
+      fullScreenButton.title = I18n.format('Call.Fullscreen.Enter', true);
     } else {
       fullScreenButton.replaceChildren(Icon('smallscreen'));
-      fullScreenButton.setAttribute('title', 'Exit Full Screen');
+      fullScreenButton.title = I18n.format('Call.Fullscreen.Exit', true);
     }
 
+    fullScreenButton.setAttribute('aria-label', fullScreenButton.title);
     !noEvent && this.onFullScreen?.(isFull);
   }
 

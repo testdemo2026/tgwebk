@@ -19,25 +19,25 @@ export function requestFullScreen(element: HTMLElement) {
   }
 }
 
-export function cancelFullScreen() {
-  if(document.exitFullscreen) {
-    document.exitFullscreen().catch(noop);
+export function cancelFullScreen(doc: Document = document) {
+  if(doc.exitFullscreen) {
+    doc.exitFullscreen().catch(noop);
     // @ts-ignore
-  } else if(document.cancelFullScreen) {
+  } else if(doc.cancelFullScreen) {
     // @ts-ignore
-    document.cancelFullScreen();
+    doc.cancelFullScreen();
     // @ts-ignore
-  } else if(document.mozCancelFullScreen) {
+  } else if(doc.mozCancelFullScreen) {
     // @ts-ignore
-    document.mozCancelFullScreen();
+    doc.mozCancelFullScreen();
     // @ts-ignore
-  } else if(document.webkitCancelFullScreen) {
+  } else if(doc.webkitCancelFullScreen) {
     // @ts-ignore
-    document.webkitCancelFullScreen();
+    doc.webkitCancelFullScreen();
     // @ts-ignore
-  } else if(document.msExitFullscreen) {
+  } else if(doc.msExitFullscreen) {
     // @ts-ignore
-    document.msExitFullscreen();
+    doc.msExitFullscreen();
   }
 }
 
@@ -48,11 +48,11 @@ export function addFullScreenListener(element: HTMLElement, callback: (e: Event)
   });
 }
 
-export function getFullScreenElement(): HTMLElement {
+export function getFullScreenElement(doc: Document = document): HTMLElement {
   // @ts-ignore
-  return document.fullscreenElement || document.mozFullScreenElement || document.webkitFullscreenElement || document.msFullscreenElement;
+  return doc.fullscreenElement || doc.mozFullScreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement;
 }
 
-export function isFullScreen() {
-  return !!getFullScreenElement();
+export function isFullScreen(doc: Document = document) {
+  return !!getFullScreenElement(doc);
 }

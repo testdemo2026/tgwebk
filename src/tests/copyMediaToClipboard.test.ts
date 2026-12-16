@@ -12,7 +12,7 @@ vi.mock('@environment/imageMimeTypesSupport', () => ({
   default: new Set(['image/jpeg', 'image/png', 'image/bmp', 'image/webp'])
 }));
 
-import copyMediaToClipboard, {canCopyMediaToClipboard, canCopyVideoFrameToClipboard, copyVideoFrameToClipboard} from '@helpers/copyMediaToClipboard';
+import copyMediaToClipboard, {copyDisplayedImage, canCopyMediaToClipboard, canCopyVideoFrameToClipboard, copyVideoFrameToClipboard} from '@helpers/copyMediaToClipboard';
 
 class ClipboardItemMock {
   public static supports = vi.fn(() => true);
@@ -132,6 +132,20 @@ describe('copyVideoFrameToClipboard', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('copies an external image at natural size to the focused viewer window', async() => {
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({drawImage} as any);
+    const png = new Blob(['image'], {type: 'image/png'});
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => callback(png));
+    const image = {naturalWidth: 2400, naturalHeight: 1600} as HTMLImageElement;
+    const childWrite = vi.fn();
+    const child = {ClipboardItem: ClipboardItemMock, navigator: {clipboard: {write: childWrite}}} as unknown as Window;
+    await copyDisplayedImage(image, child);
+    expect(drawImage).toHaveBeenCalledWith(image, 0, 0, 2400, 1600);
+    expect(childWrite).toHaveBeenCalledOnce();
+    expect(write).not.toHaveBeenCalled();
   });
 
   it('draws the frame shown at the click and writes it as a PNG in the same tick', async() => {

@@ -34,13 +34,15 @@ export default function createMediaProgressTicker(media: HTMLMediaElement, bar: 
     media.removeEventListener('ratechange', tick);
   };
 
+  const getMediaWindow = (): Window => bar?.ownerDocument?.defaultView || media?.ownerDocument?.defaultView || getAppWindow();
+
   // * also at once when the time jumps, runs at another rate, or the bar changes its width; in the
-  // * window the app is in (a Document PiP one leaves the tab behind, maybe hidden), and not while it
-  // * is hidden - there is nothing to see, and it goes on once it is shown
+  // * window the media lives in (a detached desktop viewer or Document PiP leaves the tab behind,
+  // * maybe hidden), and not while that window is hidden - there is nothing to see, and it goes on once shown
   const tick = () => {
     cancel();
     update();
-    const win = getAppWindow();
+    const win = getMediaWindow();
     if(media.paused || win.document.hidden) {
       return;
     }
@@ -62,11 +64,24 @@ export default function createMediaProgressTicker(media: HTMLMediaElement, bar: 
       stop();
       media.addEventListener('seeked', tick);
       media.addEventListener('ratechange', tick);
-      unfollow = [
-        bindActiveWindowListener((win) => win.document, 'visibilitychange', tick),
-        onAppWindowChange(tick)
-      ];
-      const RO = (getAppWindow() as Window & typeof globalThis).ResizeObserver;
+      const ownerWin = getMediaWindow();
+      const isDetached = ownerWin !== getAppWindow();
+      if(isDetached) {
+        ownerWin.document.addEventListener('visibilitychange', tick);
+        unfollow = [
+          () => {
+            try {
+              ownerWin.document.removeEventListener('visibilitychange', tick);
+            } catch{}
+          }
+        ];
+      } else {
+        unfollow = [
+          bindActiveWindowListener((win) => win.document, 'visibilitychange', tick),
+          onAppWindowChange(tick)
+        ];
+      }
+      const RO = (ownerWin as Window & typeof globalThis).ResizeObserver || ResizeObserver;
       if(bar && RO) {
         resizeObserver = new RO((entries) => {
           const {width: newWidth} = entries[entries.length - 1].contentRect;

@@ -98,20 +98,20 @@ async function convertToPng(blob: Blob) {
   return canvasToBlob(canvas, CLIPBOARD_MIME_TYPE);
 }
 
-function writePngToClipboard(blobPromise: Promise<Blob>) {
+function writePngToClipboard(blobPromise: Promise<Blob>, appWindow?: Window) {
   try {
     // The write itself must stay in the user-activation tick. ClipboardItem
     // accepts the pending image and resolves it before committing.
     return writeClipboardItem({
       [CLIPBOARD_MIME_TYPE]: blobPromise
-    });
+    }, appWindow);
   } catch(error) {
     void blobPromise.catch((): void => {});
     return Promise.reject(error);
   }
 }
 
-export default function copyMediaToClipboard(media: CopyableMedia) {
+export default function copyMediaToClipboard(media: CopyableMedia, appWindow?: Window) {
   if(!canCopyMediaToClipboard(media)) {
     return Promise.reject(new Error('Media clipboard writing is not supported'));
   }
@@ -119,12 +119,12 @@ export default function copyMediaToClipboard(media: CopyableMedia) {
   return writePngToClipboard(
     Promise.resolve()
     .then(() => downloadFullSizeMedia(media))
-    .then(convertToPng)
+    .then(convertToPng), appWindow
   );
 }
 
 /** The frame `video` shows at the click, as tdesktop's "Copy Frame" */
-export function copyVideoFrameToClipboard(video: HTMLVideoElement) {
+export function copyVideoFrameToClipboard(video: HTMLVideoElement, appWindow?: Window) {
   if(!video || video.readyState < video.HAVE_CURRENT_DATA || !video.videoWidth) {
     return Promise.reject(new Error('No video frame to copy'));
   }
@@ -137,5 +137,11 @@ export function copyVideoFrameToClipboard(video: HTMLVideoElement) {
     return Promise.reject(error);
   }
 
-  return writePngToClipboard(blobPromise);
+  return writePngToClipboard(blobPromise, appWindow);
+}
+
+export async function copyDisplayedImage(image: HTMLImageElement, appWindow: Window) {
+  if(!image?.naturalWidth) throw new Error('No image to copy');
+  const canvas = drawToCanvas(image, image.naturalWidth, image.naturalHeight);
+  await writePngToClipboard(canvasToBlob(canvas, CLIPBOARD_MIME_TYPE), appWindow);
 }

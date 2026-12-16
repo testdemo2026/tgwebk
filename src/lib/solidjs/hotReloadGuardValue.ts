@@ -2,7 +2,7 @@
 // otherwise import them, collected here once — only the app's root imports this module (pages/bootstrapIm, the popup
 // sandbox) — and handed to the provider, which stays light enough for any component to mount.
 import AppMediaViewer, {onMediaCaptionClick} from '@components/mediaViewer';
-import AppMediaViewerStatic from '@components/mediaViewer/static';
+import AppMediaViewerStatic, {AppMediaViewerExternal} from '@components/mediaViewer/static';
 import {AutonomousMonoforumThreadList} from '@components/autonomousDialogList/monoforumThreads';
 import {openInstantViewInAppBrowser} from '@components/browser';
 import {avatarNew, AvatarNewTsx, StoriesSegments} from '@components/avatarNew';
@@ -165,6 +165,7 @@ registerHotReloadGuard({
   useStickersDropdown,
   getFileAndOpenEditor,
   AvatarNewTsx,
+  AppMediaViewerExternal,
   AppMediaViewerStatic,
   AppPollResultsTab,
   TranslatableMessageTsx,

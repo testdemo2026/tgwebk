@@ -32,20 +32,25 @@ const OPPOSITE_SIDE: Record<FloatingMenuSide, FloatingMenuSide> = {
   right: 'left'
 };
 
+function getMenuWindow(element?: HTMLElement): Window {
+  return element?.ownerDocument?.defaultView || getAppWindow();
+}
+
 function canFitSide(
   triggerBcr: DOMRect,
   menu: HTMLElement,
   side: FloatingMenuSide,
   mainOffset: number
 ) {
+  const win = getMenuWindow(menu);
   const margin = DEFAULT_MENU_WINDOW_MARGIN;
   switch(side) {
     case 'right':
-      return triggerBcr.right + mainOffset + menu.clientWidth + margin <= getAppWindow().innerWidth;
+      return triggerBcr.right + mainOffset + menu.clientWidth + margin <= win.innerWidth;
     case 'left':
       return triggerBcr.left - mainOffset - menu.clientWidth - margin >= 0;
     case 'bottom':
-      return triggerBcr.bottom + mainOffset + menu.clientHeight + margin <= getAppWindow().innerHeight;
+      return triggerBcr.bottom + mainOffset + menu.clientHeight + margin <= win.innerHeight;
     case 'top':
       return triggerBcr.top - mainOffset - menu.clientHeight - margin >= 0;
   }
@@ -86,6 +91,7 @@ export function positionFloatingMenu(
     requestedSide :
     opposite;
 
+  const win = getMenuWindow(menu);
   const margin = DEFAULT_MENU_WINDOW_MARGIN;
   const menuW = menu.clientWidth;
   const menuH = menu.clientHeight;
@@ -100,7 +106,7 @@ export function positionFloatingMenu(
     } else {
       left = triggerBcr.left - mainOffset - menuW;
     }
-    left = clamp(left, margin, getAppWindow().innerWidth - menuW - margin);
+    left = clamp(left, margin, win.innerWidth - menuW - margin);
 
     // Cross axis: vertical.
     if(alignment === 'start') {
@@ -110,14 +116,14 @@ export function positionFloatingMenu(
     } else {
       top = triggerBcr.bottom - menuH - crossOffset;
     }
-    top = clamp(top, margin, getAppWindow().innerHeight - menuH - margin);
+    top = clamp(top, margin, win.innerHeight - menuH - margin);
   } else {
     if(side === 'bottom') {
       top = triggerBcr.bottom + mainOffset;
     } else {
       top = triggerBcr.top - mainOffset - menuH;
     }
-    top = clamp(top, margin, getAppWindow().innerHeight - menuH - margin);
+    top = clamp(top, margin, win.innerHeight - menuH - margin);
 
     // Cross axis: horizontal.
     if(alignment === 'start') {
@@ -127,7 +133,7 @@ export function positionFloatingMenu(
     } else {
       left = triggerBcr.right - menuW - crossOffset;
     }
-    left = clamp(left, margin, getAppWindow().innerWidth - menuW - margin);
+    left = clamp(left, margin, win.innerWidth - menuW - margin);
   }
 
   // Transform origin: corner/edge closest to the trigger.
@@ -292,6 +298,7 @@ export default function positionMenu(e: MouseEvent | Touch | TouchEvent, elem: H
 }
 
 export function positionMenuTrigger(trigger: HTMLElement, menu: HTMLElement, direction: ButtonMenuDirection, additionalPadding?: MenuPositionPadding) {
+  const win = getMenuWindow(menu);
   const triggerRect = trigger.getBoundingClientRect();
 
   const [directionX, directionY] = direction.split('-');
@@ -300,7 +307,7 @@ export function positionMenuTrigger(trigger: HTMLElement, menu: HTMLElement, dir
     const top = triggerRect.top + triggerRect.height + (additionalPadding?.top ?? 0);
     menu.style.top = `${Math.max(top, additionalPadding?.top ?? 0)}px`
   } else {
-    const bottom = getAppWindow().innerHeight - triggerRect.top + (additionalPadding?.bottom ?? 0)
+    const bottom = win.innerHeight - triggerRect.top + (additionalPadding?.bottom ?? 0)
     menu.style.bottom = `${Math.max(bottom, additionalPadding?.bottom ?? 0)}px`
   }
 
@@ -314,8 +321,8 @@ export function positionMenuTrigger(trigger: HTMLElement, menu: HTMLElement, dir
   if(rtl) {
     if(directionY === 'right' || directionY === 'center') {
       const paddingRight = additionalPadding?.right ?? 0;
-      const right = Math.max(getAppWindow().innerWidth - triggerRect.right + paddingRight, paddingRight);
-      menu.style.left = `${getAppWindow().innerWidth - right - menu.offsetWidth}px`;
+      const right = Math.max(win.innerWidth - triggerRect.right + paddingRight, paddingRight);
+      menu.style.left = `${win.innerWidth - right - menu.offsetWidth}px`;
       menu.style.right = 'auto';
     } else {
       const paddingLeft = additionalPadding?.left ?? 0;
@@ -326,7 +333,7 @@ export function positionMenuTrigger(trigger: HTMLElement, menu: HTMLElement, dir
     menu.style.left = `${Math.max(left, additionalPadding?.left ?? 0)}px`
     if(documentRTL) menu.style.right = 'auto';
   } else {
-    const right = getAppWindow().innerWidth - triggerRect.left - triggerRect.width - (additionalPadding?.right ?? 0)
+    const right = win.innerWidth - triggerRect.left - triggerRect.width - (additionalPadding?.right ?? 0)
     menu.style.right = `${Math.max(right, additionalPadding?.right ?? 0)}px`
     if(documentRTL) menu.style.left = 'auto';
   }

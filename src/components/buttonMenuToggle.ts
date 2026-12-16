@@ -211,13 +211,14 @@ export default function ButtonMenuToggle({
       // the browser paints ONLY the fullscreen subtree (its top layer), so a menu mounted on document.body
       // would be invisible — mount it inside the fullscreen element when the trigger lives there (e.g. the
       // video player's playback-rate / quality / live menus).
-      const fullScreenElement = getFullScreenElement();
+      const buttonDoc = button.ownerDocument;
+      const fullScreenElement = getFullScreenElement(buttonDoc);
       const mountTarget = appendTo ??
-        (fullScreenElement?.contains(button) ? fullScreenElement : getOverlayRoot());
+        (fullScreenElement?.contains(button) ? fullScreenElement : (buttonDoc.body || getOverlayRoot()));
       mountTarget.append(_element);
       if(autoPosition) {
         if(floatingDirection) {
-          const appWindow = getAppWindow();
+          const appWindow = buttonDoc.defaultView || getAppWindow();
           const margin = DEFAULT_MENU_WINDOW_MARGIN * 2;
           _element.style.inset = 'auto';
           _element.style.maxHeight = `${Math.max(0, appWindow.innerHeight - margin)}px`;

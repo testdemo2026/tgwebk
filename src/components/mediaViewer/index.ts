@@ -72,7 +72,7 @@ export const onMediaCaptionClick = (caption: HTMLElement, e: MouseEvent) => {
     return;
   }
 
-  if(a instanceof HTMLAnchorElement && (!spoiler || isSpoilerVisible)) { // close viewer if it's t.me/ redirect
+  if(a.tagName === 'A' && (!spoiler || isSpoilerVisible)) { // close viewer if it's t.me/ redirect
     const onclick = a.getAttribute('onclick');
     if(!onclick || onclick.includes('showMaskedAlert')) {
       return;
@@ -164,7 +164,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
         captionTimeout = undefined;
       }
 
-      document.addEventListener('touchend', setCaptionTimeout, {once: true});
+      this.content.caption.ownerDocument.addEventListener('touchend', setCaptionTimeout, {once: true});
     });
 
     const captionScrollable = new Scrollable(this.content.caption);
@@ -301,6 +301,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
   onNextClick = (target: AppMediaViewerTargetType) => this.jump(target, 1);
 
   onDeleteClick = async() => {
+    this.focusMainWindow();
     const managers = bindManagersToSession(this.managers);
     const target = this.target;
     if(this.deleteAsChatPhoto) {
@@ -344,6 +345,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     // the editor is a fullscreen overlay of its own — get out of the way first,
     // which also puts the bubble back on screen for its open animation
     try {
+      this.focusMainWindow();
       await this.close();
     } catch{
       return; // another close is already animating
@@ -355,6 +357,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
   onForwardClick = () => {
     const target = this.target;
     if(target.mid) {
+      this.focusMainWindow();
       // appSidebarRight.forwardTab.open([target.mid]);
       hotReloadGuard.showForwardPopup({
         [target.peerId]: [target.mid]
@@ -369,6 +372,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     if(mid && mid !== Number.MAX_SAFE_INTEGER) {
       const threadId = this.searchContext.threadId;
       message ||= await this.getMessageByPeer(peerId, mid);
+      this.focusMainWindow();
       this.close(e)
       // .then(() => mediaSizes.isMobile ? appSidebarRight.sharedMediaTab.closeBtn.click() : Promise.resolve())
       .then(async() => {
@@ -410,6 +414,10 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
       media: getMediaFromMessageOrRich(message, index),
       index,
       video: this.getShownVideo(),
+      appWindow: this.viewerWindow,
+      feedback: this.isDetachedWindow ? (success) => this.showWindowFeedback(
+        success ? 'check' : 'warning_filled', I18n.format(success ? 'MediaCopied' : 'MediaCopyFailed', true), 1600
+      ) : undefined,
       button: this.btnMenuCopy,
       cleanup: setButtonLoader(this.buttons.copy as HTMLButtonElement)
     });

@@ -18,8 +18,6 @@ import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
  * indexed, since it lives in the parent section.
  */
 export const NON_NAVIGABLE_SECTIONS = new Set([
-  // The drive actions need a signed-in provider and a selection. Index the provider row.
-  'AppGuangyaTab',
   'AppTwoStepVerificationEnterPasswordTab',
   'AppTwoStepVerificationReEnterPasswordTab',
   'AppTwoStepVerificationHintTab',

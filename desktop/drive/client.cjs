@@ -23,6 +23,22 @@ function positiveSize(raw) {
   return Number.isSafeInteger(size) && size > 0 ? size : 0;
 }
 
+function parseTimestamp(raw) {
+  if(raw == null || raw === '') return 0;
+  let num = Number(raw);
+  if(!Number.isFinite(num) && typeof raw === 'string') {
+    const parsed = Date.parse(raw);
+    if(Number.isFinite(parsed)) num = parsed;
+  }
+  if(!Number.isFinite(num) || num <= 0) return 0;
+  return num > 1e12 ? Math.floor(num / 1000) : Math.floor(num);
+}
+
+function pickTimestamp(obj) {
+  if(!obj || typeof obj !== 'object') return 0;
+  return parseTimestamp(obj.utime || obj.updateTime || obj.modifyTime || obj.mtime || obj.ctime || obj.createTime);
+}
+
 function pickVideoGcid(detail) {
   const raw = Array.isArray(detail?.videoResource) ? detail.videoResource : [];
   const sourceOf = (item) => Number(item?.info?.source ?? item?.source ?? 0);
@@ -45,13 +61,98 @@ function pickVideoGcid(detail) {
   return sorted?.gcid || sorted?.media_id || detail?.fileInfo?.gcid;
 }
 
+function normalizeTs(raw) {
+  const value = Number(raw);
+  if(!Number.isFinite(value) || value <= 0) return 0;
+  return value > 1e12 ? Math.floor(value / 1000) : Math.floor(value);
+}
+
+const recentActionMap = {1: 'view', 2: 'download', 3: 'upload', 4: 'delete', 5: 'share'};
+
+function resolveRecentAction(batch) {
+  const rawLabel = [
+    batch.actionDesc, batch.actionName, batch.actionText, batch.opDesc, batch.opName, batch.desc, batch.title
+  ].find((value) => typeof value === 'string' && value.trim());
+  const recentLabel = rawLabel ? rawLabel.trim() : undefined;
+  const numeric = Number(batch.actionType ?? batch.action ?? batch.opType ?? batch.type);
+  let recentOp = recentActionMap[numeric];
+  if(!recentOp && typeof batch.actionType === 'string') {
+    const lower = batch.actionType.toLowerCase();
+    if(lower.includes('upload')) recentOp = 'upload';
+    else if(lower.includes('download')) recentOp = 'download';
+    else if(lower.includes('delete')) recentOp = 'delete';
+    else if(lower.includes('share')) recentOp = 'share';
+    else if(lower.includes('view') || lower.includes('preview') || lower.includes('read')) recentOp = 'view';
+  }
+  return {recentOp, recentLabel};
+}
+
+function recentRows(data, media) {
+  if(!data || typeof data !== 'object' || Array.isArray(data)) fail('InvalidList');
+  const batches = data.list ?? (Number(data.total) > 0 ? undefined : []);
+  if(!Array.isArray(batches)) fail('InvalidList');
+  const items = [];
+  for(const batch of batches) {
+    if(!batch || typeof batch !== 'object') continue;
+    const {recentOp, recentLabel} = resolveRecentAction(batch);
+    const batchTime = normalizeTs(batch.ctime ?? batch.createTime ?? batch.actionTime ?? batch.utime);
+    const details = Array.isArray(batch.actionDetails) ? batch.actionDetails : [];
+    const mapped = [];
+    for(const detail of details) {
+      if(!detail || typeof detail !== 'object') continue;
+      const fileId = detail.fileId ?? detail.id;
+      const fileName = detail.fileName ?? detail.name;
+      if((typeof fileId !== 'string' && typeof fileId !== 'number') || !fileId || typeof fileName !== 'string' || !fileName) {
+        continue;
+      }
+      const thumb = detail.thumbnail || detail.thumbnailUrl || detail.thumb || detail.coverUrl;
+      const actedAt = normalizeTs(detail.utime ?? detail.ctime ?? detail.actionTime ?? detail.time) || batchTime;
+      mapped.push({
+        id: String(fileId),
+        name: fileName,
+        size: positiveSize(detail.fileSize ?? detail.size),
+        folder: Number(detail.resType) === 2,
+        fileType: Number(detail.fileType || 0),
+        updated: actedAt,
+        actedAt,
+        ...(recentOp && {recentOp}),
+        ...(recentLabel && {recentLabel}),
+        thumbnail: thumb && media?.(thumb, 'image', true)
+      });
+    }
+    if(!mapped.length) continue;
+    const collectionId = batch.collectionId != null ? String(batch.collectionId) : batch.id != null ? String(batch.id) : undefined;
+    if(mapped.length === 1) {
+      items.push({...mapped[0], ...(collectionId && {collectionId})});
+    } else {
+      const first = mapped[0];
+      const actedAt = batchTime || first.actedAt;
+      items.push({
+        id: String(collectionId || first.id),
+        ...(collectionId && {collectionId}),
+        name: first.name,
+        fileType: first.fileType,
+        folder: false,
+        updated: actedAt,
+        actedAt,
+        ...(recentOp && {recentOp}),
+        ...(recentLabel && {recentLabel}),
+        recentCount: mapped.length,
+        recentFiles: mapped,
+        thumbnail: first.thumbnail
+      });
+    }
+  }
+  return {items, cursor: data.hasMore && data.cursor ? String(data.cursor) : undefined};
+}
+
 function rows(data, kind, media, privateList = false) {
   // The provider can omit both list and total for an empty folder.
   if(!data || typeof data !== 'object' || Array.isArray(data)) fail('InvalidList');
   const list = data.list ?? data.files ?? data.tasks ?? data.shares ?? (Number(data.total) > 0 ? undefined : []);
   if(!Array.isArray(list)) fail('InvalidList');
   const items = [];
-  let hidden = 0;
+  let hidden = 0, vaultUpdated;
   for(const item of list) {
     if(!item || typeof item !== 'object') continue;
     if(kind === 'tasks') {
@@ -62,29 +163,73 @@ function rows(data, kind, media, privateList = false) {
         status: item.status, progress: item.progress,
         ...(size && {size}), ...(item.utime && {updated: item.utime})
       });
-    } else if(kind === 'shares') items.push({
-      name: item.title, id: String(item.id ?? item.shareId), url: item.shareUrl, code: item.code,
-      ...(item.ctime && {updated: item.ctime}),
-      options: {shareType: item.shareType, autoFillCode: item.autoFillCode, validateDuration: item.validateDuration,
-        trafficLimit: item.trafficLimit, maxRestoreCount: item.maxRestoreCount, downloadType: item.downloadType}
-    });
-    else if((typeof item.fileId === 'string' || typeof item.fileId === 'number') && item.fileId &&
-      typeof item.fileName === 'string' && item.fileName) {
-      if(Number(item.dirType) === 20 && !privateList) {
-        ++hidden;
-        continue;
-      }
+    } else if(kind === 'shares') {
       const thumb = item.thumbnail || item.thumbnailUrl || item.thumb || item.coverUrl;
+      const created = Number(item.createTime || item.ctime || 0);
+      items.push({
+        name: item.title || '', id: String(item.id ?? item.shareId), url: item.shareUrl, code: item.code,
+        folder: Number(item.resType) === 2, fileType: Number(item.fileType || 0),
+        ...(created > 0 && {updated: created}),
+        shareStatus: item.shareStatus != null ? Number(item.shareStatus) : 1,
+        ...(item.leftTime != null && {leftTime: Number(item.leftTime)}),
+        usedTraffic: Number(item.usedTraffic || 0),
+        ...(item.enableShareCode && {enableShareCode: true}),
+        ...(item.shareCode && {shareCode: String(item.shareCode)}),
+        ...(item.hasAuditReject && {hasAuditReject: true}),
+        ...(item.rejectedCount > 0 && {rejectedCount: Number(item.rejectedCount)}),
+        thumbnail: thumb && media?.(thumb, 'image', true),
+        options: {shareType: item.shareType, autoFillCode: item.autoFillCode, validateDuration: item.validateDuration,
+          trafficLimit: item.trafficLimit, maxRestoreCount: item.maxRestoreCount, downloadType: item.downloadType}
+      });
+    } else if((Number(item.dirType) === 20 || String(item.fileId) === 'safebox') && !privateList) {
+      const ts = pickTimestamp(item);
+      if(ts) vaultUpdated = ts;
+      ++hidden;
+      continue;
+    } else if((typeof item.fileId === 'string' || typeof item.fileId === 'number') && item.fileId &&
+      typeof item.fileName === 'string' && item.fileName) {
+      const thumb = item.thumbnail || item.thumbnailUrl || item.thumb || item.coverUrl;
+      const parentName = [item.parentName, item.parentFileName, item.dirName, item.folderName]
+      .find((value) => typeof value === 'string' && value.trim());
+      const deletedAt = kind === 'trash' ?
+        parseTimestamp(item.deleteTime || item.dtime || item.delTime || item.utime) :
+        0;
+      const expireTime = kind === 'trash' ?
+        parseTimestamp(item.expireTime || item.expiredTime || item.deleteExpireTime || item.clearTime || item.recycleExpireTime) :
+        0;
+      const rawLeftDays = kind === 'trash' ?
+        (item.leftDays ?? item.remainDays ?? item.retentionDays ?? item.expireDays) :
+        undefined;
+      const leftDays = rawLeftDays != null && Number.isFinite(Number(rawLeftDays)) && Number(rawLeftDays) >= 0 ?
+        Number(rawLeftDays) :
+        undefined;
+      const rawLeftTime = kind === 'trash' ? (item.leftTime ?? item.remainTime) : undefined;
+      const leftTime = rawLeftTime != null && Number.isFinite(Number(rawLeftTime)) && Number(rawLeftTime) > 0 ?
+        Number(rawLeftTime) :
+        undefined;
       items.push({
         id: String(item.fileId), name: item.fileName, size: positiveSize(item.fileSize),
-        folder: Number(item.resType) === 2, fileType: Number(item.fileType || 0), updated: item.utime,
+        folder: Number(item.resType) === 2, fileType: Number(item.fileType || 0), updated: deletedAt || item.utime,
+        ...(Number(item.dirType) === 5 && {directLink: true}),
+        ...(item.parentId && {parentId: String(item.parentId)}),
+        ...(parentName && {parentName: parentName.trim()}),
+        ...(expireTime > 0 && {expireTime}),
+        ...(leftDays != null && {leftDays}),
+        ...(leftTime != null && {leftTime}),
         thumbnail: thumb && media?.(thumb, 'image', true)
       });
     }
   }
   if(list.length > hidden && !items.length) fail('InvalidList');
   const skipped = list.length - items.length - hidden;
-  return {items, ...(hidden && {hidden}), ...(skipped && {skipped})};
+  const total = data.total == null ? undefined : Number(data.total);
+  return {
+    items,
+    ...(kind === 'search' && Number.isFinite(total) && total >= 0 && {total}),
+    ...(vaultUpdated && {vaultUpdated}),
+    ...(hidden && {hidden}),
+    ...(skipped && {skipped})
+  };
 }
 
 function shareOptions(options = {}, code) {
@@ -112,25 +257,29 @@ function createClient(request, saved, persist, media) {
     await persist?.(next);
     auth = next;
   }
-  async function post(host, path, body, headers) {
+  async function requestHost(host, path, body, headers, method = 'POST') {
     return request('https://' + host + '.guangyapan.com' + path, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),
+      method, redirect: 'error', signal: AbortSignal.timeout(30000),
       headers: {
-        ...(!(body instanceof FormData) && {'content-type': 'application/json'}), origin, referer: origin + '/',
+        ...(method !== 'GET' && !(body instanceof FormData) && {'content-type': 'application/json'}), origin, referer: origin + '/',
         traceparent: '00-' + random() + '-' + random().slice(0, 16) + '-01', ...headers
       },
-      body: body instanceof FormData ? body : JSON.stringify(body)
+      ...(method !== 'GET' && {body: body instanceof FormData ? body : JSON.stringify(body)})
     });
   }
 
-  async function account(path, body, extra, polling = false) {
-    const response = await post('account', '/v1/' + path, body, {
+  async function post(host, path, body, headers) {
+    return requestHost(host, path, body, headers, 'POST');
+  }
+
+  async function account(path, body, extra, polling = false, method = 'POST') {
+    const response = await requestHost('account', '/v1/' + path, body, {
       'x-client-id': clientId, 'x-client-version': '0.0.1', 'x-device-id': did,
       'x-device-model': 'chrome%2F147.0.0.0', 'x-device-name': 'PC-Chrome',
       'x-device-sign': 'wdi10.' + did + random(), 'x-net-work-type': 'NONE',
       'x-os-version': 'MacIntel', 'x-platform-version': '1', 'x-protocol-version': '301',
       'x-provider-name': 'NONE', 'x-sdk-version': '9.0.2', ...extra
-    });
+    }, method);
     const refreshing = body?.grant_type === 'refresh_token';
     if(refreshing && (response.status >= 500 || response.status === 429)) fail();
     const result = await response.json();
@@ -151,6 +300,23 @@ function createClient(request, saved, persist, media) {
       client_id: clientId, grant_type: 'refresh_token', refresh_token: auth.refresh_token
     }, {'x-action': '401'});
     await signIn(next);
+  }
+
+  async function userMe(retry = true) {
+    const response = await requestHost('account', '/v1/user/me', undefined, {
+      'x-client-id': clientId, 'x-client-version': '0.0.1', 'x-device-id': did,
+      'x-device-model': 'chrome%2F147.0.0.0', 'x-device-name': 'PC-Chrome',
+      'x-device-sign': 'wdi10.' + did + random(), 'x-net-work-type': 'NONE',
+      'x-os-version': 'MacIntel', 'x-platform-version': '1', 'x-protocol-version': '301',
+      'x-provider-name': 'NONE', 'x-sdk-version': '9.0.2',
+      authorization: 'Bearer ' + auth.access_token
+    }, 'GET');
+    if(response.status === 401 && retry && auth.refresh_token) {
+      await refresh();
+      return userMe(false);
+    }
+    if(!response.ok) return {};
+    return response.json().catch(() => ({}));
   }
 
   async function api(path, body, retry = true) {
@@ -228,9 +394,8 @@ function createClient(request, saved, persist, media) {
     }
     if(!auth) fail('Expired');
     inVault = !!args.vault;
-    if(inVault && (!vault || args.vault !== vault.ref || Date.now() >= vault.until)) fail('Locked');
-    if(inVault && !['vault', 'detail', 'preview', 'download', 'mkdir', 'rename', 'copy', 'move', 'moveIn', 'moveOut', 'upload', 'taskStatus'].includes(op)) fail('Invalid');
-    if(inVault) vault.until = Date.now() + 600000;
+    if(inVault && (!vault || args.vault !== vault.ref)) fail('Locked');
+    if(inVault && !['vault', 'detail', 'preview', 'download', 'mkdir', 'rename', 'copy', 'move', 'moveIn', 'moveOut', 'upload', 'taskStatus', 'offline'].includes(op)) fail('Invalid');
     if(op === 'vault') {
       if(!inVault) fail('Locked');
       parentId ||= vault.root;
@@ -247,13 +412,14 @@ function createClient(request, saved, persist, media) {
       if(typeof args.password !== 'string' || args.password.length < 4 || args.password.length > 16) fail('Invalid');
       const password = createHash('md5').update(args.password).digest('hex');
       const data = await api('/userres/v1/get_safe_box_access_token', {password});
-      vault = {ref: random(), token: required(data.access_token), until: Date.now() + 600000};
+      vault = {ref: random(), token: required(data.access_token)};
       inVault = true;
       try {
         const root = await api('/userres/v1/file/get_info_by_file_id', {fileId: 'safebox'});
         if(!root.fileId || root.fileId === 'safebox') fail();
         vault.root = String(root.fileId);
-        return {ref: vault.ref, root: vault.root};
+        const vaultUpdated = pickTimestamp(root.fileInfo || root);
+        return {ref: vault.ref, root: vault.root, ...(vaultUpdated && {vaultUpdated})};
       } catch(error) {
         vault = undefined;
         throw error;
@@ -284,30 +450,85 @@ function createClient(request, saved, persist, media) {
     switch(op) {
       case 'profile': {
         const assets = await api('/assets/v1/get_assets', {});
-        const user = await account('user/me', undefined, {authorization: 'Bearer ' + auth.access_token}).catch(() => ({}));
-        const info = user.data || user;
+        const user = await userMe().catch(() => ({}));
+        const info = user?.data || user?.user_info || user?.user || user || {};
+        const rawAvatar = [
+          info.picture, info.avatar, info.portrait, info.headUrl, info.avatarUrl,
+          info.head_img, info.photo, info.icon, assets.avatar, assets.picture
+        ].find((value) => typeof value === 'string' && value.trim());
+        const trimmedAvatar = rawAvatar ? rawAvatar.trim() : '';
+        const avatarUrl = trimmedAvatar ?
+          (trimmedAvatar.startsWith('//') ? 'https:' + trimmedAvatar :
+            trimmedAvatar.startsWith('/') ? origin + trimmedAvatar :
+              trimmedAvatar.startsWith('http://') ? 'https://' + trimmedAvatar.slice(7) : trimmedAvatar) :
+          undefined;
+        const avatar = avatarUrl && media?.(avatarUrl, 'image');
+        let vaultUpdated = parseTimestamp(assets.safeBoxUtime || assets.safeBoxUpdateTime || assets.safeboxUtime);
+        if(!vaultUpdated) {
+          const safeInfo = await api('/userres/v1/file/get_info_by_file_id', {fileId: 'safebox'}).catch(() => null);
+          vaultUpdated = pickTimestamp(safeInfo?.fileInfo || safeInfo);
+        }
+        if(!vaultUpdated) {
+          const safeDetail = await api('/userres/v1/file/get_file_detail', {fileId: 'safebox'}).catch(() => null);
+          vaultUpdated = pickTimestamp(safeDetail?.fileInfo || safeDetail);
+        }
+        if(!vaultUpdated) {
+          const safeList = await api('/userres/v1/file/get_file_list', {parentId: '', page: 0, pageSize: 10, dirType: 20}).catch(() => null);
+          const safeEntry = Array.isArray(safeList?.list) ? safeList.list.find((entry) => Number(entry?.dirType) === 20 || String(entry?.fileId) === 'safebox') : null;
+          vaultUpdated = pickTimestamp(safeEntry);
+        }
+        const vip = assets.vipStatus === 2 || assets.svipStatus === 2;
+        const vipExpired = !vip && (assets.vipStatus === 3 || assets.svipStatus === 3);
+        const rawRetention = assets.recycleBinRetentionDays ?? assets.recycleDays ?? assets.trashRetentionDays ?? assets.recycleBinDays ?? assets.trashDays;
+        const trashRetentionDays = Number.isFinite(Number(rawRetention)) && Number(rawRetention) > 0 ? Number(rawRetention) : undefined;
         return {
-          name: info.name || info.nickname || info.username,
+          name: info.name || info.nickname || info.nickName || info.username,
+          ...(avatar && {avatar}),
           used: assets.usedSpaceSize, total: assets.totalSpaceSize,
-          vip: assets.vipStatus === 2 || assets.svipStatus === 2, expiry: assets.vipExpireTime
+          vip, ...(vipExpired && {vipExpired}), expiry: assets.vipExpireTime,
+          ...(trashRetentionDays && {trashRetentionDays}),
+          ...(vaultUpdated && {vaultUpdated})
         };
       }
       case 'vault':
       case 'files':
       case 'trash':
-        if(op === 'trash') Object.assign(directory, {parentId: '', orderBy: args.orderBy ?? 10, dirType: 4});
-        else if([1, 2, 3, 4, 5, 9].includes(args.category)) {
+        if(op === 'trash') Object.assign(directory, {parentId: '', orderBy: args.orderBy ?? 12, sortType: args.sortType ?? 1, dirType: 4});
+        else if([1, 2, 3, 4, 5, 8, 9].includes(args.category)) {
           Object.assign(directory, {parentId: '*', resType: 1, fileTypes: [args.category]});
           if(args.category === 2) directory.needPlayRecord = true;
+        } else if(Array.isArray(args.fileTypes) && args.fileTypes.length) {
+          const fileTypes = [...new Set(args.fileTypes)];
+          if(fileTypes.some(type => !Number.isInteger(type) || type < 0 || type > 10)) fail('Invalid');
+          Object.assign(directory, {resType: 1, fileTypes});
         }
         return listing(await api('/userres/v1/file/get_file_list', directory));
-      case 'search':
-        return listing(await api('/userres/v1/file/search_files', {...paging, name: required(name)}));
+      case 'search': {
+        const requestedSize = Number(args.pageSize);
+        const searchPageSize = Number.isInteger(requestedSize) && requestedSize >= 1 && requestedSize <= 50 ? requestedSize : paging.pageSize;
+        return listing(await api('/userres/v1/file/search_files', {page: paging.page, pageSize: searchPageSize, name: required(name)}));
+      }
+      case 'recent':
+        return recentRows(await api('/userres/v1/get_user_action', {
+          pageSize: paging.pageSize,
+          cursor: args.cursor || '',
+          excludeFileTypes: [2],
+          clientId
+        }), media);
+      case 'deleteRecent': {
+        const list = ids().fileIds;
+        await api('/userres/v1/delete_user_action', {
+          actionCollections: list.map((collectionId) => ({collectionId}))
+        });
+        break;
+      }
       case 'tasks': {
         const data = await api(cloud + 'list_task', {
           pageSize: paging.pageSize, cursor: args.cursor, status: args.completed ? [2] : [0, 1, 3, 4, 5]
         });
-        return {...rows(data, op), cursor: data.hasMore ? data.cursor : undefined};
+        const mapped = rows(data, op);
+        const total = Number(data.total);
+        return {...mapped, ...(Number.isFinite(total) && total >= 0 && {total}), cursor: data.hasMore ? data.cursor : undefined};
       }
       case 'cloudTask': {
         const taskId = required(id);
@@ -328,13 +549,106 @@ function createClient(request, saved, persist, media) {
         await api(cloudV2 + 'delete_task', {taskIds: ids().fileIds, ...(args.deleteFile && {deleteFile: true})});
         break;
       case 'shares':
-        return rows(await api('/userres/v1/get_share_list', {...paging, orderType: args.orderBy ?? 1, sortType: args.sortType ?? 1}), op);
+        return rows(await api('/userres/v1/get_share_list', {...paging, orderType: args.orderBy ?? 1, sortType: args.sortType ?? 1}), op, media);
+      case 'clearInvalidShares':
+        await api('/userres/v1/delete_invalid_share', {});
+        break;
+      case 'trafficStats': {
+        const bizType = Number(args.bizType);
+        const groupBy = Number(args.groupBy) === 1 ? 1 : 0;
+        if(![8, 15].includes(bizType)) fail('Invalid');
+        const data = await api('/assets/v1/get_traffic_statistics', {
+          bizType,
+          groupBy,
+          startDate: required(args.startDate),
+          endDate: required(args.endDate)
+        });
+        const statistics = Array.isArray(data.statistics) ? data.statistics.map((point) => ({
+          date: String(point?.key || ''),
+          traffic: Number(point?.traffic || 0),
+          count: Number(point?.count || 0)
+        })) : [];
+        return {
+          traffic: {
+            totalRemained: Number(data.totalRemained || 0),
+            totalTraffic: Number(data.totalTraffic || 0),
+            totalUsed: Number(data.totalUsed || 0),
+            usedLastDay: Number(data.usedLastDay || 0),
+            usedThisMonth: Number(data.usedThisMonth || 0),
+            callsLastDay: Number(data.callsLastDay || 0),
+            purchaseRemainedTraffic: Number(data.purchaseRemainedTraffic || 0),
+            rewardRemainedTraffic: Number(data.rewardRemainedTraffic || 0),
+            purchaseTotalTraffic: Number(data.purchaseTotalTraffic || 0),
+            rewardTotalTraffic: Number(data.rewardTotalTraffic || 0),
+            statistics
+          }
+        };
+      }
+      case 'trafficHistory': {
+        const bizType = Number(args.bizType);
+        if(![7, 14].includes(bizType)) fail('Invalid');
+        const data = await api('/assets/v1/get_traffic_purchase_history', {
+          bizType,
+          page: page + 1,
+          pageSize: 100
+        });
+        const records = Array.isArray(data.records) ? data.records.map((entry) => ({
+          type: entry?.type == null ? undefined : Number(entry.type),
+          size: Number(entry?.size || 0),
+          startDate: Number(entry?.startDate || 0),
+          endDate: Number(entry?.endDate || 0),
+          source: entry?.source == null ? 0 : Number(entry.source),
+          status: entry?.status == null ? 0 : Number(entry.status),
+          description: entry?.description ? String(entry.description) : ''
+        })) : [];
+        return {records, total: Number(data.total || 0)};
+      }
+      case 'directLinkLogs': {
+        const data = await api('/assets/v1/get_download_records', {
+          bizType: 8,
+          page: page + 1,
+          pageSize: 100,
+          startDate: required(args.startDate),
+          endDate: required(args.endDate)
+        });
+        const logs = Array.isArray(data.records) ? data.records.map((entry) => ({
+          fileId: entry?.fileId ? String(entry.fileId) : '',
+          createTime: Number(entry?.createTime || 0),
+          downloadTime: Number(entry?.downloadTime || 0),
+          fileName: entry?.fileName ? String(entry.fileName) : '',
+          filePath: entry?.filePath ? String(entry.filePath) : '',
+          fileSize: Number(entry?.fileSize || 0),
+          fileSource: entry?.fileSource == null ? 0 : Number(entry.fileSource),
+          traffic: Number(entry?.traffic || 0),
+          url: entry?.url ? String(entry.url) : ''
+        })) : [];
+        return {logs, total: Number(data.total || 0)};
+      }
+      case 'directLinkLimits': {
+        const data = await api('/assets/v1/get_direct_link_limits', {});
+        return {
+          dailyLimit: Number(data.dailyLimit || 0),
+          dailyIpLimit: Number(data.dailyIpLimit || 0)
+        };
+      }
+      case 'setDirectLinkLimits': {
+        const dailyLimit = Number(args.dailyLimit || 0);
+        const dailyIpLimit = Number(args.dailyIpLimit || 0);
+        if(!Number.isFinite(dailyLimit) || dailyLimit < 0 || !Number.isFinite(dailyIpLimit) || dailyIpLimit < 0) fail('Invalid');
+        await api('/assets/v1/set_direct_link_limits', {dailyLimit, dailyIpLimit});
+        break;
+      }
       case 'detail': {
         const result = await api('file/get_file_detail', {fileId: required(id)});
         const data = result.fileInfo || result;
+        const parentIds = typeof data.fullParentIds === 'string' ? data.fullParentIds.split('/').filter(Boolean) : [];
+        const locParts = typeof result.location === 'string' ? result.location.split('/').filter(Boolean) : [];
+        const path = parentIds.length && locParts.length === parentIds.length + 1 ?
+          parentIds.map((folderId, index) => ({id: folderId, name: locParts[index], folder: true})) : [];
         return {size: Number(data.fileSize ?? data.totalSize), created: data.ctime, updated: data.utime,
           count: data.fileCount ?? data.fileNum, duration: data.duration ?? data.videoInfo?.duration,
-          width: data.width ?? data.videoInfo?.width, height: data.height ?? data.videoInfo?.height, hash: data.md5 || data.gcid};
+          width: data.width ?? data.videoInfo?.width, height: data.height ?? data.videoInfo?.height, hash: data.md5 || data.gcid,
+          ...(path.length && {path})};
       }
       case 'taskStatus': {
         const data = await api('get_task_status', {taskId: required(id)});
@@ -373,12 +687,23 @@ function createClient(request, saved, persist, media) {
         if(link.protocol !== 'https:' || link.username || link.password) fail();
         return {url: link.href};
       }
-      case 'mkdir':
-        await api('file/create_dir', {dirName: required(name), parentId, failIfNameExist: true});
-        break;
+      case 'mkdir': {
+        const created = await api('file/create_dir', {dirName: required(name), parentId, failIfNameExist: true});
+        return created?.fileId ? {folderId: String(created.fileId)} : {};
+      }
       case 'rename':
         await api('file/rename', {fileId: required(id), newName: required(name)});
         break;
+      case 'setDirectLink':
+        await api('/userres/v1/set_direct_link', {fileId: required(id)});
+        break;
+      case 'unsetDirectLink':
+        await api('/userres/v1/unset_direct_link', {fileId: required(id)});
+        break;
+      case 'getDirectLink': {
+        const data = await api('/userres/v1/get_direct_link', {fileId: required(id), shortLink: !!args.shortLink});
+        return {url: required(data.directLink)};
+      }
       case 'moveIn':
       case 'moveOut':
         if(!inVault || args.confirm !== true) fail('Invalid');

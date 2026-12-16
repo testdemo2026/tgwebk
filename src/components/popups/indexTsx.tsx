@@ -166,10 +166,24 @@ export const fullScreenPopupHolder = () => {
   return element && canHoldPopups(element) ? element : null;
 };
 
+// * whether a popup sits under the element in document order (e.g. a media viewer opened over a popup
+// * and its video goes full screen): moving the popup into that full screen would put it over the video
+// * and, on exit, re-append it over the viewer
+const isPopupUnderElement = (popup: HTMLElement | undefined, element: Element) => {
+  if(!popup?.isConnected || popup.ownerDocument !== element.ownerDocument || popup.contains(element)) {
+    return false;
+  }
+
+  const pos = popup.compareDocumentPosition(element);
+  return !(pos & Node.DOCUMENT_POSITION_DISCONNECTED) && !!(pos & Node.DOCUMENT_POSITION_FOLLOWING);
+};
+
 // * so such a full screen is left while a popup is open: the popup would be unseen under it
 function leaveFullScreenUnderPopups() {
   const element = getFullScreenElement();
-  if(element && !canHoldPopups(element) && PopupElement.POPUPS.some((popup) => popup.shown() && !popup.element?.contains(element))) {
+  if(element && !canHoldPopups(element) && PopupElement.POPUPS.some((popup) =>
+    popup.shown() && !popup.element?.contains(element) && !isPopupUnderElement(popup.element, element)
+  )) {
     cancelFullScreen();
   }
 }
@@ -433,7 +447,8 @@ const PopupElement = (props: {
   // Portal moves only when the place changes: rebuilt in place, it did the same.
   const portalMount = createMemo(() => {
     const element = fullScreenPopupHolder();
-    return element && !popupElement()?.contains(element) ? element : capturedRoot;
+    const popup = popupElement();
+    return element && !popup?.contains(element) && !isPopupUnderElement(popup, element) ? element : capturedRoot;
   });
   const [containerElement, setContainerElement] = createSignal<HTMLElement>();
   const [btnConfirmOnEnter, setBtnConfirmOnEnter] = createSignal<HTMLElement>();

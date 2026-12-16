@@ -95,6 +95,8 @@ export default function mirrorDocumentStyles(source: Document, target: Document)
   // textContent of an existing <style> mutates as a childList change on that descendant.
   const headObserver = new MutationObserver(scheduleSheets);
   headObserver.observe(source.head, {childList: true, subtree: true, characterData: true});
+  // Dynamically loaded <link rel="stylesheet"> elements join `source.styleSheets` on load without mutating head again.
+  source.head.addEventListener('load', scheduleSheets, true);
 
   const rootObserver = new MutationObserver(syncRoot);
   rootObserver.observe(source.documentElement, {attributes: true, attributeFilter: ['class', 'style', 'dir', 'lang']});
@@ -104,6 +106,7 @@ export default function mirrorDocumentStyles(source: Document, target: Document)
 
   return () => {
     headObserver.disconnect();
+    source.head.removeEventListener('load', scheduleSheets, true);
     rootObserver.disconnect();
     bodyObserver.disconnect();
     mirrored.clear();

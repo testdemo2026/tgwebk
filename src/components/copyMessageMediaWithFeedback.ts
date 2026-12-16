@@ -13,6 +13,8 @@ export default function copyMessageMediaWithFeedback(options: {
   index?: number,
   /** Where a video is shown: what is copied of it is the frame it shows (`canCopyVideoFrameToClipboard`) */
   video?: HTMLVideoElement,
+  appWindow?: Window,
+  feedback?: (success: boolean) => void,
   cleanup?: () => void
 }) {
   const {message, button, index, cleanup} = options;
@@ -21,16 +23,18 @@ export default function copyMessageMediaWithFeedback(options: {
   setButtonMenuItemLoading(button, true, buttonElement);
 
   const copied = canCopyVideoFrameToClipboard(media) ?
-    copyVideoFrameToClipboard(options.video) :
-    copyMediaToClipboard(media);
+    copyVideoFrameToClipboard(options.video, options.appWindow) :
+    copyMediaToClipboard(media, options.appWindow);
   copied.then(() => {
-    toastNew({langPackKey: 'MediaCopied'});
+    if(options.feedback) options.feedback(true);
+    else toastNew({langPackKey: 'MediaCopied'});
     if(buttonElement?.closest('.btn-menu')?.classList.contains('active')) {
       contextMenuController.close();
     }
   }).catch((error) => {
     console.error('media copy failed', error);
-    toastNew({langPackKey: 'MediaCopyFailed'});
+    if(options.feedback) options.feedback(false);
+    else toastNew({langPackKey: 'MediaCopyFailed'});
   }).finally(() => {
     cleanup?.();
     setButtonMenuItemLoading(button, false, buttonElement);

@@ -1,7 +1,7 @@
 import {createContext, useContext} from 'solid-js';
 
 import AppMediaViewer, {onMediaCaptionClick} from '@components/mediaViewer';
-import AppMediaViewerStatic from '@components/mediaViewer/static';
+import AppMediaViewerStatic, {AppMediaViewerExternal} from '@components/mediaViewer/static';
 import {AutonomousMonoforumThreadList} from '@components/autonomousDialogList/monoforumThreads';
 import {openInstantViewInAppBrowser} from '@components/browser';
 import {avatarNew, AvatarNewTsx, StoriesSegments} from '@components/avatarNew';
@@ -165,6 +165,7 @@ export type SolidJSHotReloadGuardContextValue = {
   useStickersDropdown: typeof useStickersDropdown;
   getFileAndOpenEditor: typeof getFileAndOpenEditor;
   AvatarNewTsx: typeof AvatarNewTsx;
+  AppMediaViewerExternal: typeof AppMediaViewerExternal;
   AppMediaViewerStatic: typeof AppMediaViewerStatic;
   AppPollResultsTab: typeof AppPollResultsTab;
   TranslatableMessageTsx: typeof TranslatableMessageTsx;

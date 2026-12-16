@@ -35,8 +35,18 @@ import wrapSenderToPeer from '@components/wrappers/senderToPeer';
 import wrapSentTime from '@components/wrappers/sentTime';
 import {Middleware} from '@helpers/middleware';
 import readBlobAsText from '@helpers/blob/readBlobAsText';
+import readBlobAsUint8Array from '@helpers/blob/readBlobAsUint8Array';
 import SolidJSHotReloadGuardProvider, {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {openMarkdownInstantView} from '@components/markdownInstantView';
+import openDocumentViewer, {
+  DOCUMENT_VIEWER_PDF_LIMIT,
+  DOCUMENT_VIEWER_TEXT_LIMIT,
+  isPdfDocumentName,
+  isTextDocumentName
+} from '@components/documentViewer';
+import {getMessageChatType} from '@components/chat/chatType';
+import wrapPeerTitle from '@components/wrappers/peerTitle';
+import canSaveMessageMedia from '@appManagers/utils/messages/canSaveMessageMedia';
 import isPlayableDocument from '@appManagers/utils/docs/isPlayableDocument';
 import {hotListen} from '@helpers/hotModule';
 
@@ -176,13 +186,17 @@ export default async function wrapDocument({
   const canActivate = !(!uploadingFileName && message.pFlags.is_outgoing && !message.mid);
   const canOpen = canActivate && !draft;
   // * what a click does with the file (`load` takes the same turns): a Markdown one opens in Instant View, a
-  // * medium the viewer plays is kept for the bubble to open it there, and any other is downloaded to the disk
+  // * medium the viewer plays is kept for the bubble to open it there, a text document opens in the document
+  // * viewer, and any other is downloaded to the disk
   const canSaveToCache = doc.size <= MAX_FILE_SAVE_SIZE;
   const isMarkdown = (doc: MyDocument) => ext === 'md' || ext === 'markdown' || /^text\/(x-)?markdown\b/i.test(doc.mime_type || '');
   const isViewable = (doc: MyDocument) => MEDIA_MIME_TYPES_SUPPORTED.has(doc.mime_type) && !!doc.thumbs?.length && canSaveToCache;
+  const isPdfDocument = (doc: MyDocument) => (doc.type === 'pdf' || isPdfDocumentName(doc.file_name || '', doc.mime_type)) && canSaveToCache && doc.size <= DOCUMENT_VIEWER_PDF_LIMIT;
+  const isTextDocument = (doc: MyDocument) => !isMarkdown(doc) && !isViewable(doc) && !isPdfDocument(doc) && canSaveToCache && isTextDocumentName(doc.file_name || '', doc.mime_type);
+  const isViewableDocument = (doc: MyDocument) => isPdfDocument(doc) || isTextDocument(doc);
   const icoDiv = canOpen && Modes.a11y ? Button('', {noRipple: true}) : document.createElement('div');
   if(canOpen && Modes.a11y) {
-    const opens = isMarkdown(doc) || isViewable(doc);
+    const opens = isMarkdown(doc) || isViewable(doc) || isViewableDocument(doc);
     icoDiv.setAttribute('aria-label', I18n.format(opens ? 'AccDescr.OpenDocument' : 'AccDescr.DownloadDocument', true, [doc.file_name || 'Unknown.file']));
   }
   icoDiv.classList.add('document-ico');
@@ -379,6 +393,53 @@ export default async function wrapDocument({
         openMarkdownInstantView({
           raw,
           HotReloadGuardProvider: SolidJSHotReloadGuardProvider
+        });
+      }).catch(noop);
+    } else if(isViewableDocument(doc)) {
+      const pdf = isPdfDocument(doc);
+      download = appDownloadManager.downloadMedia({media: doc, queueId});
+      download.then(async(blob) => {
+        const hasMessage = !!(message.peerId && message.mid);
+        const [noForwards, canForward, canDelete, location] = await Promise.all([
+          hasMessage ? managers.appPeersManager.noForwards(message.peerId) : Promise.resolve(false),
+          hasMessage ? managers.appMessagesManager.canForward(message) : Promise.resolve(false),
+          hasMessage ? managers.appMessagesManager.canDeleteMessage(message) : Promise.resolve(false),
+          message.peerId ? wrapPeerTitle({peerId: message.peerId, dialog: true}).catch(noop) : Promise.resolve(undefined)
+        ]);
+        const canDownload = !hasMessage || (!noForwards && canSaveMessageMedia(message, noForwards));
+        const truncated = !pdf && blob.size > DOCUMENT_VIEWER_TEXT_LIMIT;
+        const bytes = await readBlobAsUint8Array(truncated ? blob.slice(0, DOCUMENT_VIEWER_TEXT_LIMIT) : blob);
+        openDocumentViewer({
+          name: doc.file_name || 'Unknown.file',
+          kind: pdf ? 'pdf' : 'text',
+          size: doc.size,
+          date: message.date || doc.date,
+          dateLabel: message.date ? 'DocumentViewer.Sent' : 'DocumentViewer.Created',
+          location,
+          noCopy: !canDownload,
+          load: () => Promise.resolve({bytes, truncated, kind: pdf ? 'pdf' : 'text'}),
+          onDownload: canDownload ? () => {
+            appDownloadManager.downloadToDisc({
+              media: doc,
+              queueId,
+              source: hasMessage ? {peerId: message.peerId, mid: message.mid} : undefined
+            });
+          } : undefined,
+          onForward: canForward ? (close) => {
+            hotReloadGuard.showForwardPopup({
+              [message.peerId]: [message.mid]
+            }, close);
+          } : undefined,
+          onDelete: canDelete ? (close) => {
+            void import('@components/popups/deleteMessages').then(({default: showDeleteMessagesPopup}) => {
+              showDeleteMessagesPopup(
+                message.peerId,
+                [message.mid],
+                getMessageChatType(message, searchContext?.isScheduled || !!message.pFlags?.is_scheduled),
+                close
+              );
+            });
+          } : undefined
         });
       }).catch(noop);
     } else if(doc.type === 'pdf' && false) {

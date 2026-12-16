@@ -13,6 +13,7 @@ import {DateData, fillTipDates} from '@helpers/date';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import {downloads, forgetDownloads, loadDownloads} from '@lib/files/activeDownloads';
 import {AppDownloadCenterTab, AppSettingsTab} from '@components/solidJsTabs';
+import {AppCloudDrivesTab} from '@components/solidJsTabs/tabs';
 import {AppNewChannelTab} from '@components/solidJsTabs/tabs';
 import {AppContactsTab} from '@components/solidJsTabs/tabs';
 import {AppCallsTab} from '@components/solidJsTabs/tabs';
@@ -841,6 +842,10 @@ export class AppSidebarLeft extends SidebarSlider {
       icon: 'download',
       text: 'Downloads.Center',
       onClick: () => closeTabsBefore(() => this.createTab(AppDownloadCenterTab).open())
+    }, {
+      icon: 'cloud',
+      text: 'Drive.Settings',
+      onClick: () => closeTabsBefore(() => this.createTab(AppCloudDrivesTab).open())
     }, {
       id: 'settings',
       icon: 'settings',

@@ -55,12 +55,12 @@ function createMedia(request) {
   function clear(owner) {
     for(const [key, link] of links) if(link.owner === owner) remove(key);
   }
-  async function fetchUpstream(target, range, signal) {
+  async function fetchUpstream(target, range, signal, withReferer = true) {
     let current = target;
     for(let hop = 0; hop <= 5; ++hop) {
       const result = await request(current, {
         headers: {
-          origin: 'https://www.guangyapan.com', referer: 'https://www.guangyapan.com/',
+          ...(withReferer && {origin: 'https://www.guangyapan.com', referer: 'https://www.guangyapan.com/'}),
           'accept-encoding': 'identity', ...(range && {range})
         },
         redirect: 'manual',
@@ -155,6 +155,10 @@ function createMedia(request) {
     const looksHls = kind === 'hls' || (kind === 'video' && /\.m3u8$/i.test(url.pathname));
     try {
       let {result, finalUrl} = await fetchUpstream(url, looksHls ? undefined : range, combined);
+      if(kind === 'image' && result && (result.status === 401 || result.status === 403) && links.has(key)) {
+        await result.body?.cancel();
+        ({result, finalUrl} = await fetchUpstream(url, range, combined, false));
+      }
       if(!result || ![200, 206].includes(result.status) || !links.has(key)) {
         await result?.body?.cancel();
         return new Response(null, {status: result?.status === 416 ? 416 : 502});

@@ -269,6 +269,11 @@ test('keeps vault access separate, streams byte ranges and invalidates media on 
   const {ref, root} = await call({op: 'unlock', password: 'example'});
   assert.equal(root, 'root');
   assert.notEqual(ref, 'fixture-private');
+  assert.deepEqual((await call({op: 'status'})).unlocked, {ref, root});
+  const restarted = createBridge(fetch, {load: async() => ({access_token: 'fixture'})});
+  assert.equal((await restarted(key, {op: 'status'})).unlocked, undefined);
+  assert.equal((await restarted(key, {op: 'vault', vault: ref})).error, 'Locked');
+  assert.equal((await bridge(randomUUID(), {op: 'status'})).unlocked, undefined);
   assert.equal((await call({op: 'files'})).items.length, 0);
   assert.equal((await call({op: 'delete', vault: ref, id: 'movie'})).error, 'Invalid');
   for(const [op, id] of [['moveIn', 'outside'], ['moveOut', 'inside']]) {
@@ -290,6 +295,23 @@ test('keeps vault access separate, streams byte ranges and invalidates media on 
   assert.equal((await call({op: 'vault', vault: ref})).error, 'Locked');
   assert.equal((await bridge.media(url)).status, 404);
   assert.equal((await bridge.media(thumbnail)).status, 404);
+});
+
+test('scopes filters to the current directory and returns new folder IDs for uploads', async() => {
+  const calls = [];
+  const call = await login(async(url, {body}) => {
+    calls.push([url.pathname, JSON.parse(body)]);
+    return Response.json({data: {fileId: 321}});
+  });
+  await call({op: 'files', category: 8});
+  assert.deepEqual(calls[0][1].fileTypes, [8]);
+  assert.equal(calls[0][1].parentId, '*');
+  await call({op: 'files', parentId: 'folder', fileTypes: [1, 2, 1]});
+  assert.deepEqual(calls[1][1].fileTypes, [1, 2]);
+  assert.equal(calls[1][1].parentId, 'folder');
+  assert.equal((await call({op: 'files', fileTypes: [-1]})).error, 'Invalid');
+  assert.deepEqual(await call({op: 'mkdir', name: 'child', parentId: 'folder'}), {folderId: '321'});
+  assert.deepEqual(calls[2][1], {dirName: 'child', parentId: 'folder', failIfNameExist: true});
 });
 
 test('filters files and applies batch operations only after confirmation', async() => {
@@ -478,4 +500,67 @@ test('supports small-file flash code 156, archive/torrent categories, pasted sha
   await call({op: 'deleteTask', ids: ['t1']});
   assert.ok(calls.some(([p, b]) => p.endsWith('/retry_task') && b.taskIds[0] === 't1'));
   assert.ok(calls.some(([p, b]) => p.endsWith('/delete_task') && b.taskIds[0] === 't1'));
+});
+
+test('fetches user profile with GET /v1/user/me and proxies avatar URL without resizing', async() => {
+  const key = randomUUID();
+  let avatarFetched;
+  let avatarAttempts = 0;
+  const bridge = createBridge(async(url, init) => {
+    if(url instanceof URL) {
+      avatarFetched = url.href;
+      avatarAttempts++;
+      if(avatarAttempts === 1 && init.headers.referer) return new Response(null, {status: 403});
+      return new Response('png-bytes', {status: 200, headers: {'content-type': 'image/png'}});
+    }
+    const parsed = new URL(url);
+    if(parsed.hostname === 'account.guangyapan.com' && parsed.pathname === '/v1/user/me') {
+      assert.equal(init.method, 'GET');
+      assert.equal(init.body, undefined);
+      assert.equal(init.headers['content-type'], undefined);
+      assert.equal(init.headers.authorization, 'Bearer fixture');
+      return Response.json({
+        sub: 'u1',
+        name: 'U_4661',
+        picture: 'https://cdn.example/avatar.png?v=1'
+      });
+    }
+    if(parsed.pathname === '/assets/v1/get_assets') {
+      return Response.json({data: {
+        usedSpaceSize: 907,
+        totalSpaceSize: 5000,
+        vipStatus: 2,
+        vipExpireTime: 1881014400,
+        safeBoxUtime: 1700000000
+      }});
+    }
+    throw new Error('Unexpected ' + parsed.href);
+  }, {load: async() => ({access_token: 'fixture'})});
+  const profile = await bridge(key, {op: 'profile'});
+  assert.equal(profile.name, 'U_4661');
+  assert.equal(profile.vip, true);
+  assert.equal(profile.expiry, 1881014400);
+  assert.equal(profile.used, 907);
+  assert.equal(profile.total, 5000);
+  assert.match(profile.avatar, /^\/_guangya\/media\/[\da-f-]+$/);
+  const avatarRes = await bridge.media(profile.avatar);
+  assert.equal(avatarRes.status, 200);
+  assert.equal(avatarRes.headers.get('content-type'), 'image/png');
+  assert.equal(avatarFetched, 'https://cdn.example/avatar.png?v=1');
+});
+
+test('normalizes drive proxy settings and defaults to direct connection', () => {
+  const {normalizeProxyConfig, toElectronProxyConfig} = require('../drive/proxy.cjs');
+  assert.deepEqual(toElectronProxyConfig(), {mode: 'direct'});
+  assert.deepEqual(toElectronProxyConfig({proxyMode: 'system'}), {mode: 'system'});
+  assert.deepEqual(toElectronProxyConfig({proxyMode: 'custom', proxyProtocol: 'socks5', proxyHost: '127.0.0.1', proxyPort: 7890}), {
+    mode: 'fixed_servers',
+    proxyRules: 'socks5://127.0.0.1:7890'
+  });
+  // Missing or invalid host/port falls back safely to direct
+  assert.deepEqual(toElectronProxyConfig({proxyMode: 'custom', proxyHost: 'bad host/path', proxyPort: 7890}), {mode: 'direct'});
+  assert.deepEqual(toElectronProxyConfig({proxyMode: 'custom', proxyHost: '127.0.0.1', proxyPort: 99999}), {mode: 'direct'});
+  const normalized = normalizeProxyConfig({proxyMode: 'custom', proxyProtocol: 'http', proxyHost: ' 127.0.0.1 ', proxyPort: 7890, proxyUsername: ' u '});
+  assert.equal(normalized.host, '127.0.0.1');
+  assert.equal(normalized.username, 'u');
 });

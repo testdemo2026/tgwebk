@@ -676,12 +676,6 @@ export const AppCloudDrivesTab =
     getComponentModule: () => import('@components/sidebarLeft/tabs/cloudDrives')
   });
 
-export const AppGuangyaTab =
-  scaffoldSolidJSTabEventable({
-    title: 'Drive.Guangya',
-    getComponentModule: () => import('@components/sidebarLeft/tabs/guangya')
-  });
-
 export const AppDownloadsTab =
   scaffoldSolidJSTabEventable({
     title: 'Downloads.Settings',

@@ -26,7 +26,6 @@ function createBridge(request = fetch, storage) {
     const session = sessions.get(key);
     if(args.op === 'lock' && args.ref && args.ref === session.vault) {
       media.clear(session);
-      clearTimeout(session.lockTimer);
       session.vault = undefined;
       if(session.busy) {
         session.pendingLock = args.ref;
@@ -39,6 +38,7 @@ function createBridge(request = fetch, storage) {
     session.busy = true;
     session.private = !!args.vault;
     try {
+      if(args.op === 'setTransferConfig' || args.op === 'setPowerSave') return {};
       if(args.op === 'logout') {
         if(storage) await stored(() => storage.remove(key));
         drop(key);
@@ -52,14 +52,11 @@ function createBridge(request = fetch, storage) {
       const result = await session.call(args, bytes);
       if(args.op === 'unlock') {
         media.clear(session);
-        clearTimeout(session.lockTimer);
         session.vault = result.ref;
-        session.lockTimer = setTimeout(() => invoke(key, {op: 'lock', ref: result.ref}), 600000);
-        session.lockTimer.unref();
-      } else if(args.vault && args.vault === session.vault) {
-        clearTimeout(session.lockTimer);
-        session.lockTimer = setTimeout(() => invoke(key, {op: 'lock', ref: session.vault}), 600000);
-        session.lockTimer.unref();
+        session.root = result.root;
+      }
+      if(args.op === 'status' && session.vault && result.signedIn) {
+        return {...result, unlocked: {ref: session.vault, root: session.root}};
       }
       if(args.vault && args.vault !== session.vault) return {error: 'Locked'};
       return result;
@@ -81,12 +78,11 @@ function createBridge(request = fetch, storage) {
       if(session.pendingLock) {
         const ref = session.pendingLock;
         session.pendingLock = session.vault = undefined;
-        clearTimeout(session.lockTimer);
         media.clear(session);
         await session.call({op: 'lock', ref}).catch(() => {});
       }
       session.busy = false;
-      if(sessions.get(key) === session) {
+      if(sessions.get(key) === session && !session.vault) {
         session.timer = setTimeout(() => drop(key), 3600000);
         session.timer.unref();
       }
@@ -94,7 +90,7 @@ function createBridge(request = fetch, storage) {
   }
   function drop(key) {
     const session = sessions.get(key);
-    clearTimeout(session?.lockTimer);
+    clearTimeout(session?.timer);
     media.clear(session);
     media.clear(key);
     sessions.delete(key);
@@ -144,16 +140,7 @@ function middleware() {
       if(res.headersSent) return res.destroy();
       res.writeHead(400).end();
     }
-  }
-  function drop(key) {
-    const session = sessions.get(key);
-    clearTimeout(session?.lockTimer);
-    media.clear(session);
-    media.clear(key);
-    sessions.delete(key);
-  }
-  invoke.media = media.serve;
-  return invoke;
+  };
 }
 
 module.exports = {createBridge, middleware};

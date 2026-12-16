@@ -51,3 +51,36 @@ test('an arrow elsewhere still pages the media', () => {
   expect(right.defaultPrevented).toBe(true);
   viewer.removeGlobalListeners();
 });
+
+test('detached media uses native close and switches the actions for each slide', () => {
+  const viewer = new (Base as any)({current: undefined}, []);
+  viewer.updateWindowTools(true, false, true);
+  expect(viewer.buttons.close.classList.contains('hide')).toBe(false);
+  expect(viewer.windowTools).toBeUndefined();
+
+  viewer.viewerWindowHandle = {window, document};
+  viewer.updateWindowTools(true, false, true);
+  const {copy, fullscreen, zoomOut, fit} = viewer.windowTools;
+  expect(viewer.buttons.close.classList.contains('hide')).toBe(true);
+  expect(viewer.buttons['mobile-close'].classList.contains('hide')).toBe(true);
+  expect(viewer.wholeDiv.classList.contains('is-external-window')).toBe(true);
+  expect(fullscreen.classList.contains('hide')).toBe(false);
+  expect(copy.classList.contains('hide')).toBe(false);
+  const imageLabel = copy.title;
+  zoomOut.click();
+  expect(viewer.transform.scale).toBe(0.5);
+  expect(viewer.wholeDiv.querySelector('[role="status"]').textContent).toContain('50%');
+  expect(zoomOut.disabled).toBe(true);
+  fit.click();
+  expect(viewer.transform.scale).toBe(1);
+  expect(zoomOut.disabled).toBe(false);
+
+  viewer.updateWindowTools(true, true, true);
+  expect(viewer.wholeDiv.querySelector('[role="status"]')).toBeNull();
+  expect(copy.title).not.toBe(imageLabel);
+  expect(copy.disabled).toBe(true);
+  expect(fullscreen.classList.contains('hide')).toBe(true);
+  viewer.updateWindowTools(false, true, true);
+  expect(copy.classList.contains('hide')).toBe(true);
+  expect(viewer.wholeDiv.classList.contains('is-external-window')).toBe(false);
+});

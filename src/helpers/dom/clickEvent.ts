@@ -23,6 +23,7 @@ const onGlobalMouseDown = (e: MouseEvent) => {
 // `lastMouseDownElement` and EVERY real (isTrusted) click in the pip is swallowed. Re-bind to the
 // active app window's document, following the client into / out of the pip.
 let mouseDownDocument: Document;
+const extraMouseDownDocuments = new Set<Document>();
 const bindMouseDownTracker = (win: Window) => {
   mouseDownDocument?.removeEventListener('mousedown', onGlobalMouseDown);
   mouseDownDocument = win.document;
@@ -30,6 +31,22 @@ const bindMouseDownTracker = (win: Window) => {
 };
 bindMouseDownTracker(getAppWindow());
 onAppWindowChange((win) => bindMouseDownTracker(win));
+
+export function registerClickWindow(win: Window): () => void {
+  const doc = win.document;
+  if(!doc || doc === mouseDownDocument || extraMouseDownDocuments.has(doc)) {
+    return () => {};
+  }
+
+  extraMouseDownDocuments.add(doc);
+  doc.addEventListener('mousedown', onGlobalMouseDown);
+  return () => {
+    extraMouseDownDocuments.delete(doc);
+    try {
+      doc.removeEventListener('mousedown', onGlobalMouseDown);
+    } catch{}
+  };
+}
 
 export function hasMouseMovedSinceDown(e: Event) {
   // Native controls activated from the keyboard dispatch a trusted click

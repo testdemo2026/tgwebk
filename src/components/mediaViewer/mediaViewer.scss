@@ -669,6 +669,194 @@ $inactive-opacity: .4;
       }
     }
 
+    &.is-detached {
+      .media-viewer-topbar > .only-handhelds,
+      &.is-external-window .media-viewer-topbar-left {
+        display: none !important;
+      }
+
+      .media-viewer-topbar {
+        background: linear-gradient(to bottom, rgba(0, 0, 0, .56), transparent);
+        height: 5rem;
+        align-items: flex-start;
+        padding-block-start: .5rem;
+        pointer-events: none;
+      }
+
+      .media-viewer-topbar-left,
+      .media-viewer-buttons { pointer-events: auto; }
+
+      .media-viewer-buttons {
+        display: flex;
+        inset-block-start: .625rem;
+        inset-inline-end: .75rem;
+        padding: .1875rem;
+        gap: .125rem;
+        border-radius: 1.5rem;
+        background: rgba(20, 23, 30, .74);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1), 0 2px 12px #0002;
+        backdrop-filter: blur(14px);
+      }
+
+      .media-viewer-buttons > .btn-icon,
+      .bottom-controls .default__button,
+      .player-volume__icon {
+        border-radius: 50%;
+        color: white;
+        opacity: .92;
+        cursor: pointer;
+
+        @include animation-level(1) {
+          transition: background-color .12s ease, scale .12s ease, opacity .12s ease;
+        }
+
+        &:hover, &:focus-visible, &.menu-open {
+          opacity: 1;
+          background-color: rgba(255, 255, 255, .17);
+        }
+
+        &:active:not(:disabled) {
+          scale: .91;
+          background-color: rgba(255, 255, 255, .3);
+        }
+
+        &:disabled { opacity: .35; cursor: default; }
+        &[aria-busy=true] { cursor: progress; background: var(--light-primary-color); }
+      }
+
+      @media (max-width: 760px) {
+        .media-viewer-topbar-left { display: none; }
+        .media-viewer-buttons {
+          gap: 0;
+          inset-inline-end: .5rem;
+          .btn-icon { width: 2.125rem; height: 2.125rem; }
+        }
+      }
+
+      &.has-video:not(.has-video-controls):is(.is-window-video, :not(.is-turned):not(.is-zooming))
+      .media-viewer-topbar:not(:hover):not(:has(:focus-visible, .menu-open)) {
+        opacity: 0;
+      }
+
+      .media-viewer-topbar:is(:hover, :has(:focus-visible, .menu-open)),
+      &:not(.is-window-video):is(.is-turned, .is-zooming) .media-viewer-topbar {
+        opacity: 1;
+        transform: none;
+      }
+
+      .media-viewer-switcher:not(.hide) {
+        display: flex !important;
+        align-items: center;
+        justify-content: center;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 4rem;
+        height: 6rem;
+
+        .media-viewer-sibling-button {
+          position: static;
+          margin: 0;
+          transform: none;
+          padding: .5rem;
+          font-size: 1.5rem;
+          background: rgba(16, 19, 26, .72);
+          border-radius: 50%;
+        }
+
+        &:hover .media-viewer-sibling-button { opacity: 1; }
+        &:active .media-viewer-sibling-button { background: rgba(255, 255, 255, .25); }
+      }
+
+      &.is-window-video .ckin__video {
+        transform-origin: 0 0;
+        @include animation-level(2) {
+          transition: transform var(--open-duration);
+        }
+      }
+
+      .ckin__player:not(.ckin__audio):not(.default-live) {
+        .default__gradient-bottom {
+          display: block;
+          height: 9rem;
+          padding: 0;
+          background: linear-gradient(transparent, rgba(0, 0, 0, .38) 45%, rgba(0, 0, 0, .88));
+        }
+
+        .default__controls {
+          background: transparent;
+          .bottom-controls { height: 3.5rem; padding-inline: .875rem; }
+          .playback-rate-button-menu[data-speed] {
+            width: auto;
+            min-width: 2.75rem;
+            border-radius: 1.25rem;
+            padding-inline: .5rem;
+            > .tgico, .playback-speed-icon-floating { display: none; }
+            &::after {
+              content: attr(data-speed);
+              font-family: var(--font-family, sans-serif);
+              font-size: .875rem;
+              font-weight: 600;
+              font-variant-numeric: tabular-nums;
+            }
+          }
+
+          .ckin__time {
+            font-variant-numeric: tabular-nums;
+            font-weight: 500;
+            white-space: nowrap;
+            text-shadow: 0 1px 3px #0008;
+            span, .ckin__time-duration { opacity: .78; }
+          }
+
+          > .progress-line {
+            margin-inline: 1.25rem;
+            --height: 4px;
+            --thumb-size: .75rem;
+            &:hover, &.media-progress-line--seeking { --height: 6px; }
+          }
+
+          @media (max-width: 620px) {
+            .bottom-controls { padding-inline: .375rem; }
+            .default__button { width: 2rem; height: 2rem; }
+            .ckin__time { font-size: .75rem; margin-left: .125rem; }
+          }
+        }
+
+        &:not(.show-controls) {
+          .default__controls, .default__gradient-bottom {
+            transform: translateY(110%);
+            pointer-events: none;
+          }
+        }
+
+        .default__button--big {
+          display: grid;
+          place-items: center;
+          width: 4.5rem;
+          height: 4.5rem;
+          font-size: 2.75rem;
+          border-radius: 50%;
+          background: rgba(16, 19, 26, .68);
+          box-shadow: inset 0 0 0 1px #ffffff24;
+        }
+      }
+
+      &:has(.media-viewer-feedback.is-visible) .default__button--big { opacity: 0; }
+    }
+
+    &.has-video {
+      // Keep prev/next hit zones in the vertical middle so they never cover
+      // the video player's bottom controls (play, volume, speed, PiP, fullscreen)
+      // or cause mouseleave flicker when hovering the edges of the control bar.
+      .media-viewer-switcher {
+        --offset-top: 0px;
+        top: 50%;
+        width: 5.5rem;
+        height: min(40%, 12rem);
+        transform: translateY(-50%);
+      }
+    }
+
     &.is-zooming {
       .media-viewer-caption,
       .media-viewer-album-thumbs,
@@ -1212,5 +1400,40 @@ $inactive-opacity: .4;
       height: 5px;
       y: 0px;
     }
+  }
+}
+
+.media-viewer-feedback {
+  position: absolute;
+  z-index: 12;
+  pointer-events: none;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: .625rem;
+  padding: .75rem 1.125rem;
+  background: rgba(16, 19, 26, .8);
+  color: white;
+  border-radius: 2rem;
+  box-shadow: inset 0 0 0 1px #ffffff24;
+  font-size: 1rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  max-width: 80%;
+
+  .tgico { font-size: 1.5rem; }
+  &.is-symbol {
+    padding: .875rem;
+    border-radius: 50%;
+    .tgico { font-size: 2.75rem; }
+  }
+  &.is-visible { opacity: 1; }
+
+  @include animation-level(1) {
+    transition: opacity .14s ease-out, transform .14s ease-out;
+    &:not(.is-visible) { transform: translate(-50%, -50%) scale(.94); }
   }
 }

@@ -5,6 +5,8 @@ import {FOCUS_TRAP_ATTACHED_ATTRIBUTE, refocusIfLost} from '@helpers/dom/focusTr
 export type CopyToClipboardOptions = {
   /** Re-throw the underlying error instead of swallowing it (e.g. so a caller can show a toast) */
   rethrow?: boolean;
+  /** Target window to copy from (e.g. a detached OS window that currently holds focus) */
+  appWindow?: Window;
 };
 
 type ClipboardItemData = ConstructorParameters<typeof ClipboardItem>[0];
@@ -86,7 +88,7 @@ function fallbackCopyTextToClipboard(
 }
 
 export async function copyTextToClipboard(text: string, html?: string, options?: CopyToClipboardOptions) {
-  const appWindow = getAppWindow();
+  const appWindow = options?.appWindow || getAppWindow();
   const BlobConstructor = (appWindow as any).Blob as typeof Blob;
   if(!appWindow.navigator.clipboard) {
     fallbackCopyTextToClipboard(text, undefined, options, appWindow);

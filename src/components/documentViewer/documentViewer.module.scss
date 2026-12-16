@@ -1,0 +1,510 @@
+/*
+ * https://github.com/morethanwords/tweb
+ * Copyright (C) 2019-2021 Eduard Kuzmenko
+ * https://github.com/morethanwords/tweb/blob/master/LICENSE
+ */
+
+.root {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  animation: viewer-in 150ms ease;
+
+  &.closing {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+  }
+}
+
+:global(html.no-animations) .root {
+  animation: none;
+
+  &.closing {
+    transition: none;
+  }
+
+  .loaderRing {
+    animation: none;
+  }
+}
+
+@keyframes viewer-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes viewer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.viewer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--surface-color);
+  color: var(--primary-text-color);
+  overflow: hidden;
+}
+
+.topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  height: 3.5rem;
+  padding-inline: 1.25rem .75rem;
+  background: var(--surface-color);
+  border-block-end: 1px solid var(--border-color);
+  user-select: none;
+}
+
+:global(html[data-cloud-drive-titlebar="overlay"]) .topbar {
+  -webkit-app-region: drag;
+  padding-inline-end: calc(max(144px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 144px)))) + .75rem);
+
+  .actions {
+    -webkit-app-region: no-drag;
+  }
+}
+
+.fileIcon {
+  flex: none;
+  font-size: 1.25rem;
+  color: var(--primary-color);
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  font-size: 1rem;
+  font-weight: var(--font-weight-bold, 500);
+  line-height: 1.3;
+  color: var(--primary-text-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+
+  :global(.btn-icon) {
+    color: var(--secondary-text-color);
+
+    &:hover {
+      color: var(--primary-text-color);
+    }
+  }
+}
+
+.actionActive {
+  color: var(--primary-color) !important;
+  background: var(--light-primary-color) !important;
+}
+
+.danger {
+  &:hover {
+    color: var(--danger-color) !important;
+    background: var(--light-danger-color) !important;
+  }
+}
+
+.separator {
+  width: 1px;
+  height: 1.25rem;
+  margin-inline: .25rem;
+  background: var(--border-color);
+}
+
+.toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: .25rem;
+  min-height: 2.75rem;
+  padding: .375rem 1rem;
+  background: var(--surface-color);
+  border-block-end: 1px solid var(--border-color);
+  user-select: none;
+}
+
+.toolButton {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  height: 2rem;
+  padding-inline: .625rem;
+  border: 0;
+  border-radius: .5rem;
+  background: transparent;
+  color: var(--primary-text-color);
+  font-size: .875rem;
+  line-height: 1;
+  cursor: pointer;
+  overflow: hidden;
+  transition: background-color 120ms ease, color 120ms ease;
+
+  &:hover:not(:disabled) {
+    background: var(--light-secondary-text-color);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--primary-color);
+    outline-offset: -2px;
+  }
+
+  &:disabled {
+    color: var(--secondary-text-color);
+    opacity: .42;
+    cursor: default;
+  }
+
+  &.active {
+    color: var(--primary-color);
+    background: var(--light-primary-color);
+  }
+}
+
+.toolIcon {
+  font-size: 1.125rem;
+  line-height: 1;
+}
+
+.toolLabel {
+  white-space: nowrap;
+}
+
+.toolSeparator {
+  width: 1px;
+  height: 1rem;
+  margin-inline: .375rem;
+  background: var(--border-color);
+}
+
+.pageBox {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  height: 2rem;
+  padding-inline: .625rem;
+  margin-inline: .125rem;
+  border-radius: .5rem;
+  background: color-mix(in srgb, var(--primary-text-color) 6%, var(--surface-color));
+  color: var(--primary-text-color);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+  cursor: text;
+
+  &:focus-within {
+    box-shadow: inset 0 0 0 1.5px var(--primary-color);
+  }
+}
+
+.pageInput {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  outline: none;
+  min-width: 1.25rem;
+}
+
+.pageCount {
+  color: var(--secondary-text-color);
+  white-space: nowrap;
+}
+
+.zoomValue {
+  min-width: 2.75rem;
+  margin-inline-start: .25rem;
+  color: var(--secondary-text-color);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.scroller {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: color-mix(in srgb, var(--primary-text-color) 5%, var(--surface-color));
+  outline: none;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+
+  &:hover, &:focus-within {
+    scrollbar-color: var(--scrollbar-color) transparent;
+  }
+
+  &::-webkit-scrollbar {
+    width: .375rem;
+    height: .375rem;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border-radius: .375rem;
+    background-color: transparent;
+  }
+
+  &:hover::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-color);
+  }
+
+  &::-webkit-scrollbar-track, &::-webkit-scrollbar-corner, &::-webkit-scrollbar-button {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-button {
+    display: none;
+  }
+}
+
+.status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .875rem;
+  min-height: 100%;
+  padding: 2rem;
+  color: var(--secondary-text-color);
+  font-size: .9375rem;
+}
+
+.loaderRing {
+  width: 2.25rem;
+  height: 2.25rem;
+  color: var(--primary-color);
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: viewer-spin .9s linear infinite;
+  }
+}
+
+.sheets {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  min-width: max-content;
+  padding: 1.5rem;
+}
+
+.pdfSheet {
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  background: #fff;
+  border: 1px solid color-mix(in srgb, var(--primary-text-color) 9%, transparent);
+  border-radius: .25rem;
+  box-shadow: 0 2px 12px var(--section-box-shadow-color);
+  overflow: hidden;
+}
+
+.pdfCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pdfPlaceholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.sheet {
+  box-sizing: border-box;
+  width: calc(800px * var(--scale, 1));
+  min-height: calc(1040px * var(--scale, 1));
+  margin: 0;
+  padding: calc(56px * var(--scale, 1)) calc(64px * var(--scale, 1));
+  background: var(--surface-color);
+  color: var(--primary-text-color);
+  border: 1px solid color-mix(in srgb, var(--primary-text-color) 7%, transparent);
+  border-radius: .25rem;
+  box-shadow: 0 2px 12px var(--section-box-shadow-color);
+  font-family: var(--font-monospace);
+  font-size: calc(14px * var(--scale, 1));
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  user-select: text;
+}
+
+.noCopy {
+  user-select: none;
+}
+
+.truncated {
+  padding: .5rem 1rem;
+  border-radius: .5rem;
+  background: var(--surface-color);
+  color: var(--secondary-text-color);
+  border: 1px solid var(--border-color);
+  font-size: .8125rem;
+}
+
+.shade {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(0, 0, 0, .35);
+  animation: viewer-in 120ms ease;
+}
+
+.info {
+  width: min(400px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.125rem 1.375rem 1.375rem;
+  border-radius: 1rem;
+  background: var(--surface-color);
+  color: var(--primary-text-color);
+  box-shadow: 0 12px 36px var(--menu-box-shadow-color);
+}
+
+.infoHeader {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+
+  :global(.btn-icon) {
+    margin-inline-start: auto;
+    color: var(--secondary-text-color);
+  }
+}
+
+.infoHeaderIcon {
+  font-size: 1.25rem;
+  color: var(--primary-text-color);
+}
+
+.infoTitle {
+  font-size: 1rem;
+  font-weight: var(--font-weight-bold, 500);
+}
+
+.infoPreview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 13.75rem;
+  height: 8.5rem;
+  margin-inline: auto;
+  border-radius: .75rem;
+  background: color-mix(in srgb, var(--primary-text-color) 3.5%, var(--surface-color));
+}
+
+.infoGlyph {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 4rem;
+  height: 4.75rem;
+  border-radius: .625rem;
+  background: var(--light-primary-color);
+  color: var(--primary-color);
+
+  &.infoGlyphPdf {
+    background: rgba(223, 63, 64, .14);
+    color: #DF3F40;
+  }
+}
+
+.infoGlyphIcon {
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.infoExt {
+  margin-top: .25rem;
+  font-size: .6875rem;
+  font-weight: var(--font-weight-bold, 500);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.infoName {
+  font-size: 1rem;
+  font-weight: var(--font-weight-bold, 500);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.infoTable {
+  display: flex;
+  flex-direction: column;
+  gap: .625rem;
+  padding: .875rem 1rem;
+  border: 1px solid var(--border-color);
+  border-radius: .75rem;
+}
+
+.infoLine {
+  display: grid;
+  grid-template-columns: 5.25rem 1fr;
+  gap: .75rem;
+  align-items: baseline;
+  font-size: .875rem;
+  line-height: 1.45;
+}
+
+.infoKey {
+  color: var(--secondary-text-color);
+}
+
+.infoValue {
+  min-width: 0;
+  color: var(--primary-text-color);
+  word-break: break-word;
+}
+
+@media (max-width: 720px) {
+  .topbar {
+    padding-inline: .75rem .5rem;
+  }
+
+  .toolbar {
+    padding-inline: .5rem;
+  }
+
+  .toolLabel {
+    display: none;
+  }
+
+  .sheets {
+    padding: .75rem;
+  }
+}

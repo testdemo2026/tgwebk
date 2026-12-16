@@ -175,11 +175,15 @@ namespace I18n {
         langPack = await saveLangPack(langPack, false);
       }
 
-      // Older cached packs lack client-only download and drive labels.
-      if(!langPack.strings.some(({key}) => key === 'Drive.Grid')) {
+      // Older cached packs lack or carry stale client-only download and drive labels.
+      const driveAll = langPack.strings.find(({key}) => key === 'Drive.All');
+      const outdatedDriveAll = driveAll && 'value' in driveAll && (driveAll.value === '全选本页' || driveAll.value === 'Select this page');
+      if(!langPack.strings.some(({key}) => key === 'Drive.DeleteCompletedDownloadsHint') ||
+        !langPack.strings.some(({key}) => key === 'DocumentViewer.DownloadRequested') || outdatedDriveAll) {
         const [local] = await importLocalStrings();
         const labels = /^zh/i.test(langPack.lang_code) ? local.downloadsZh :
-          Object.fromEntries(Object.entries(local.default).filter(([key]) => /^(Downloads|Drive)\./.test(key)));
+          Object.fromEntries(Object.entries(local.default).filter(([key]) => /^(Downloads|Drive|DocumentViewer)\./.test(key)));
+        langPack.strings = langPack.strings.filter(({key}) => !(key in labels));
         formatLocalStrings(labels, langPack.strings);
       }
 

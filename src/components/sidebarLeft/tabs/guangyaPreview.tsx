@@ -1,9 +1,10 @@
-import {createSignal, Match, onCleanup, onMount, Show, Switch} from 'solid-js';
+import {createSignal, JSX, Match, onCleanup, onMount, Show, Switch} from 'solid-js';
 import {type DriveItem, type DriveResult, type driveClient, previewKind} from '@lib/files/guangya';
 import formatBytes from '@helpers/formatBytes';
 import {requestFullScreen} from '@helpers/dom/fullScreen';
 import {i18n, type LangPackKey} from '@lib/langPack';
 import {DownloadButton} from '@components/downloadControls';
+import {DOCUMENT_VIEWER_PDF_LIMIT, DOCUMENT_VIEWER_TEXT_LIMIT} from '@components/documentViewer';
 import styles from '@components/sidebarLeft/tabs/guangya.module.scss';
 
 function desktopMediaSrc(url: string, kind: ReturnType<typeof previewKind>) {
@@ -35,108 +36,171 @@ async function detectHlsStream(url: string, signal: AbortSignal) {
   }
 }
 
+export async function bindDriveMedia(
+  item: DriveItem, client: ReturnType<typeof driveClient>, ref: string,
+  element: HTMLImageElement | HTMLVideoElement, signal: AbortSignal, locked: () => void, fail: () => void
+) {
+  const isAudio = element.dataset.mediaKind === 'audio';
+  const video = !isAudio && element.tagName === 'VIDEO';
+  const isMedia = video || isAudio;
+  // The desktop stream is served from tweb-media.invalid with CORS for the app.
+  // Request it anonymously so a video frame can be drawn to a readable canvas.
+  if(video && globalThis.location?.protocol === 'tweb:') element.crossOrigin = 'anonymous';
+  const kind = isAudio ? 'audio' : video ? 'video' : 'image';
+  let destroyHls: () => void;
+  let triedRaw = false;
+  const failed = (error?: unknown) => {
+    if(signal.aborted) return;
+    if(error instanceof Error && error.message === 'Locked') locked();
+    else fail();
+  };
+  const fallback = async() => {
+    if(signal.aborted) return;
+    if(!video || ref || triedRaw) return failed();
+    triedRaw = true;
+    destroyHls?.();
+    destroyHls = undefined;
+    try {
+      const {url} = await client.call({op: 'preview', id: item.id, kind, raw: true});
+      if(!signal.aborted) element.src = desktopMediaSrc(url, kind);
+    } catch(error) {
+      failed(error);
+    }
+  };
+  element.addEventListener('error', fallback, {signal});
+  signal.addEventListener('abort', () => {
+    destroyHls?.();
+    if(isMedia) {
+      const media = element as HTMLVideoElement;
+      media.pause();
+      media.removeAttribute('src');
+      media.load();
+    }
+  }, {once: true});
+  try {
+    const {url} = await client.call({op: 'preview', id: item.id, ref, kind});
+    if(signal.aborted) return;
+    if(video && await detectHlsStream(url, signal)) {
+      const {default: Hls} = await import('hls.js');
+      if(signal.aborted) return;
+      if(Hls.isSupported()) {
+        const hls = new Hls({startLevel: 0, testBandwidth: false, backBufferLength: 30, maxBufferLength: 60, maxMaxBufferLength: 60});
+        destroyHls = () => hls.destroy();
+        hls.on(Hls.Events.ERROR, (_, data) => {
+          if(data.fatal && !triedRaw) void fallback();
+        });
+        hls.loadSource(url);
+        hls.attachMedia(element as HTMLVideoElement);
+        return;
+      }
+    }
+    if(!signal.aborted) element.src = desktopMediaSrc(url, kind);
+  } catch(error) {
+    failed(error);
+  }
+}
+
+export async function fetchDriveText(
+  item: DriveItem,
+  client: ReturnType<typeof driveClient>,
+  ref: string,
+  signal: AbortSignal,
+  locked: () => void
+) {
+  try {
+    const {url} = await client.call({op: 'preview', id: item.id, ref, kind: 'text'});
+    if(signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    const limit = DOCUMENT_VIEWER_TEXT_LIMIT;
+    const response = await fetch(url, {signal, headers: {range: 'bytes=0-' + limit}});
+    if(!response.ok) throw new Error();
+    const reader = response.body?.getReader();
+    if(!reader) {
+      const buffer = new Uint8Array(await response.arrayBuffer());
+      const truncated = buffer.byteLength > limit;
+      return {bytes: truncated ? buffer.subarray(0, limit) : buffer, truncated};
+    }
+    const bytes = new Uint8Array(limit);
+    let offset = 0;
+    while(offset <= limit) {
+      const {done, value} = await reader.read();
+      if(done) break;
+      bytes.set(value.subarray(0, Math.max(0, limit - offset)), Math.min(offset, limit));
+      offset += value.length;
+    }
+    await reader.cancel();
+    const truncated = offset > limit;
+    return {bytes: bytes.subarray(0, Math.min(offset, limit)), truncated};
+  } catch(error) {
+    if(!signal.aborted && error instanceof Error && error.message === 'Locked') locked();
+    throw error;
+  }
+}
+
+export async function fetchDrivePdf(
+  item: DriveItem,
+  client: ReturnType<typeof driveClient>,
+  ref: string,
+  signal: AbortSignal,
+  locked: () => void
+) {
+  try {
+    const {url} = await client.call({op: 'preview', id: item.id, ref, kind: 'pdf'});
+    if(signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    const response = await fetch(url, {signal});
+    if(!response.ok) throw new Error();
+    const declaredLength = Number(response.headers.get('content-length') || 0);
+    if(declaredLength > DOCUMENT_VIEWER_PDF_LIMIT) throw new Error();
+    const reader = response.body?.getReader();
+    if(!reader) {
+      const buffer = new Uint8Array(await response.arrayBuffer());
+      if(buffer.byteLength > DOCUMENT_VIEWER_PDF_LIMIT) throw new Error();
+      return {bytes: buffer, kind: 'pdf' as const};
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while(true) {
+      const {done, value} = await reader.read();
+      if(done) break;
+      total += value.byteLength;
+      if(total > DOCUMENT_VIEWER_PDF_LIMIT) {
+        await reader.cancel();
+        throw new Error();
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for(const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return {bytes, kind: 'pdf' as const};
+  } catch(error) {
+    if(!signal.aborted && error instanceof Error && error.message === 'Locked') locked();
+    throw error;
+  }
+}
+
 export function DrivePreview(props: {item: DriveItem, client: ReturnType<typeof driveClient>, share?: string, locked: () => void}) {
   const kind = previewKind(props.item);
   const [src, setSrc] = createSignal('');
-  const [hlsUrl, setHlsUrl] = createSignal('');
-  const [text, setText] = createSignal('');
-  const [truncated, setTruncated] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
   const controller = new AbortController();
-  let triedRaw = false;
   let viewer: HTMLDivElement;
-  let player: HTMLMediaElement;
-  let destroyHls: () => void;
-
-  const cleanupPlayer = () => {
-    destroyHls?.();
-    destroyHls = undefined;
+  let player: HTMLAudioElement;
+  onCleanup(() => {
+    controller.abort();
     if(player) {
       player.pause();
       player.removeAttribute('src');
       player.load();
     }
-  };
-
-  onCleanup(() => {
-    controller.abort();
-    cleanupPlayer();
   });
-
-  async function bindHls(video: HTMLVideoElement, playlistUrl: string) {
-    cleanupPlayer();
-    player = video;
-    const {default: Hls} = await import('hls.js');
-    if(controller.signal.aborted) return;
-    if(!Hls.isSupported()) {
-      video.src = playlistUrl;
-      return;
-    }
-    const hls = new Hls({
-      startLevel: 0,
-      testBandwidth: false,
-      backBufferLength: 30,
-      maxBufferLength: 60,
-      maxMaxBufferLength: 60
-    });
-    destroyHls = () => hls.destroy();
-    hls.on(Hls.Events.ERROR, (_, data) => {
-      if(data.fatal) void fallbackToRaw();
-    });
-    hls.loadSource(playlistUrl);
-    hls.attachMedia(video);
-  }
-
-  async function fallbackToRaw() {
-    if(controller.signal.aborted) return;
-    if(kind !== 'video' || props.share || triedRaw) {
-      setFailed(true);
-      return;
-    }
-    triedRaw = true;
-    cleanupPlayer();
-    setHlsUrl('');
-    try {
-      const {url} = await props.client.call({op: 'preview', id: props.item.id, kind: 'video', raw: true});
-      if(controller.signal.aborted) return;
-      setSrc(desktopMediaSrc(url, 'video'));
-    } catch(error) {
-      if(controller.signal.aborted) return;
-      if(error instanceof Error && error.message === 'Locked') props.locked();
-      setFailed(true);
-    }
-  }
 
   onMount(async() => {
     try {
       const {url} = await props.client.call({op: 'preview', id: props.item.id, ref: props.share, kind});
       if(controller.signal.aborted) return;
-      if(kind === 'text') {
-        const limit = 1024 * 1024;
-        const response = await fetch(url, {signal: controller.signal, headers: {range: 'bytes=0-' + limit}});
-        if(!response.ok) throw new Error();
-        const reader = response.body.getReader();
-        const bytes = new Uint8Array(limit);
-        let offset = 0;
-        while(offset <= limit) {
-          const {done, value} = await reader.read();
-          if(done) break;
-          bytes.set(value.subarray(0, Math.max(0, limit - offset)), Math.min(offset, limit));
-          offset += value.length;
-        }
-        await reader.cancel();
-        const isTruncated = offset > limit;
-        setText(new TextDecoder('utf-8', {fatal: false}).decode(bytes.subarray(0, Math.min(offset, limit)), {stream: isTruncated}));
-        setTruncated(isTruncated);
-        setSrc(url);
-        return;
-      }
-      if(kind === 'video' && await detectHlsStream(url, controller.signal)) {
-        if(controller.signal.aborted) return;
-        setHlsUrl(url);
-        setSrc(url);
-        return;
-      }
       setSrc(desktopMediaSrc(url, kind));
     } catch(error) {
       if(controller.signal.aborted) return;
@@ -146,34 +210,17 @@ export function DrivePreview(props: {item: DriveItem, client: ReturnType<typeof 
   });
 
   return (
-    <Show when={!failed()} fallback={<div role="status">{i18n('Drive.PreviewError')}</div>}>
-      <Show when={src()} fallback={<div role="status">{i18n('Loading')}</div>}>
+    <Show when={!failed()} fallback={<div role="status" class={styles.previewStatus}>{i18n('Drive.PreviewError')}</div>}>
+      <Show when={src()} fallback={<div role="status" class={styles.previewStatus}>{i18n('Loading')}</div>}>
         <div ref={viewer} class={styles.viewer}>
           <Switch>
-            <Match when={kind === 'image'}><img src={src()} alt={props.item.name} onError={() => setFailed(true)} /></Match>
-            <Match when={kind === 'video'}>
-              <video
-                ref={(el) => {
-                  player = el;
-                  if(el && hlsUrl()) void bindHls(el, hlsUrl());
-                }}
-                controls
-                playsinline
-                preload="metadata"
-                poster={props.item.thumbnail}
-                src={hlsUrl() ? undefined : src()}
-                onError={() => void fallbackToRaw()}
-              />
-            </Match>
             <Match when={kind === 'audio'}>
               <audio ref={(el) => player = el} controls preload="metadata" src={src()} onError={() => setFailed(true)} />
             </Match>
             <Match when={kind === 'pdf'}><iframe title={props.item.name} src={src()} /></Match>
-            <Match when={kind === 'text'}><pre dir="auto">{text()}</pre></Match>
           </Switch>
         </div>
-        <Show when={truncated()}>{i18n('Drive.TextLimit')}</Show>
-        <Show when={kind !== 'audio' && kind !== 'video'}>
+        <Show when={kind !== 'audio'}>
           <DownloadButton onClick={() => requestFullScreen(viewer)}>{i18n('Drive.Expanded')}</DownloadButton>
         </Show>
       </Show>
@@ -181,10 +228,12 @@ export function DrivePreview(props: {item: DriveItem, client: ReturnType<typeof 
   );
 }
 
-export function DriveInfo(props: {data: DriveResult}) {
+export function DriveInfo(props: {data: DriveResult, kind?: JSX.Element, location?: string}) {
   const info = props.data;
-  const date = (value: number) => value && new Date(value * 1000).toLocaleString();
-  const line = (key: LangPackKey, value: number | string | HTMLElement) =>
+  const date = (value: number) => value && new Date(value * 1000).toLocaleString(undefined, {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+  });
+  const line = (key: LangPackKey, value: number | string | JSX.Element) =>
     value != null && value !== '' && (
       <div class={styles.infoLine}>
         <span class={styles.infoKey}>{i18n(key)}</span>
@@ -194,25 +243,29 @@ export function DriveInfo(props: {data: DriveResult}) {
   return (
     <div role="status" class={styles.info}>
       <Show when={info.name}><div class={styles.infoName}><bdi dir="auto">{info.name}</bdi></div></Show>
-      {line('Drive.Size', Number.isFinite(info.size) ? formatBytes(info.size) : undefined)}
-      {line('Drive.Count', info.count)}
-      {line('Drive.Status', info.status)}
-      {line('Drive.Created', date(info.created) || undefined)}
-      {line('Drive.Updated', date(info.updated) || undefined)}
-      <Show when={info.progress != null}>
-        <div class={styles.infoProgress}>
-          <progress class={styles.bar} value={info.progress} max={100} />
-          <span>{info.progress}%</span>
-        </div>
-      </Show>
-      <Show when={info.width > 0 || info.duration > 0}>
-        <div class={styles.infoExtra}>
-          {info.width > 0 && `${info.width} × ${info.height}`}
-          {info.width > 0 && info.duration > 0 && ' · '}
-          {info.duration > 0 && `${info.duration}s`}
-        </div>
-      </Show>
-      <Show when={info.hash}><bdi class={styles.infoHash}>{info.hash}</bdi></Show>
+      <div class={styles.infoTable}>
+        {line('DocumentViewer.Type', props.kind)}
+        {line('DocumentViewer.Location', props.location)}
+        {line('Drive.Size', Number.isFinite(info.size) ? (info.size >= 1024 && info.size < 1024 * 1024 ? i18n('FileSize.KB', [(info.size / 1024).toFixed(1)]) : formatBytes(info.size)) : undefined)}
+        {line('Drive.Count', info.count)}
+        {line('Drive.Status', info.status)}
+        {line('Drive.Created', date(info.created) || undefined)}
+        {line('Drive.Updated', date(info.updated) || undefined)}
+        <Show when={info.progress != null}>
+          <div class={styles.infoProgress}>
+            <progress class={styles.bar} value={info.progress} max={100} />
+            <span>{info.progress}%</span>
+          </div>
+        </Show>
+        <Show when={info.width > 0 || info.duration > 0}>
+          <div class={styles.infoExtra}>
+            {info.width > 0 && `${info.width} × ${info.height}`}
+            {info.width > 0 && info.duration > 0 && ' · '}
+            {info.duration > 0 && `${info.duration}s`}
+          </div>
+        </Show>
+        <Show when={info.hash}><bdi class={styles.infoHash}>{info.hash}</bdi></Show>
+      </div>
     </div>
   );
 }

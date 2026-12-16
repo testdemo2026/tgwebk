@@ -2,6 +2,7 @@ import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccou
 import createSerializedQueue from '@helpers/createSerializedQueue';
 import bytesToHex from '@helpers/bytes/bytesToHex';
 import {fileKind} from '@appManagers/utils/messages/exportChat';
+import {isPdfDocumentName, isTextDocumentName} from '@components/documentViewer/types';
 import Modes from '@config/modes';
 import rootScope from '@lib/rootScope';
 
@@ -15,14 +16,32 @@ export type DriveItem = {
   options?: ShareOptions,
   name: string,
   id?: string,
+  parentId?: string,
+  parentName?: string,
   size?: number,
   folder?: boolean,
+  directLink?: boolean,
   fileType?: number,
   updated?: number,
   status?: number,
   progress?: number,
   url?: string,
-  code?: string
+  code?: string,
+  shareStatus?: number,
+  leftTime?: number,
+  leftDays?: number,
+  expireTime?: number,
+  usedTraffic?: number,
+  enableShareCode?: boolean,
+  shareCode?: string,
+  hasAuditReject?: boolean,
+  rejectedCount?: number,
+  recentOp?: 'view' | 'upload' | 'download' | 'delete' | 'share',
+  recentLabel?: string,
+  recentCount?: number,
+  recentFiles?: DriveItem[],
+  collectionId?: string,
+  actedAt?: number
 };
 
 // Numeric file types are supplied by Guangya. Search results can omit them.
@@ -31,20 +50,19 @@ const typeIcons: Record<number, Icon> = {
   7: 'fontframe', 8: 'devices', 9: 'clouddownload', 10: 'monospace'
 };
 const fallbackIcons = {Image: typeIcons[1], Video: typeIcons[2], Audio: typeIcons[3], Archive: typeIcons[5]};
-const textPattern = /\.(txt|log|md|rtf|srt|vtt|ass|ssa|lrc|json|csv|xml|js|jsx|mjs|cjs|tsx|css|scss|html|py|java|go|rs|c|cpp|h|sh|ini|toml|conf|cfg|sql|yaml|yml)$/i;
 
 export function driveIcon(item: DriveItem): Icon {
   if(item.folder) return 'folder';
   if(typeIcons[item.fileType]) return typeIcons[item.fileType];
   const name = item.name;
-  if(/\.(xlsx?|ods|csv)$/i.test(name)) return 'table';
+  if(/\.(xlsx?|ods|csv|tsv)$/i.test(name)) return 'table';
   if(/\.(pptx?|odp|key)$/i.test(name)) return 'statistics_chart';
-  if(/\.(txt|md|rtf|log)$/i.test(name)) return 'text';
+  if(/\.(txt|text|md|markdown|rtf|log|nfo)$/i.test(name)) return 'text';
   if(/\.(srt|ass|vtt|ssa|lrc)$/i.test(name)) return 'stories_caption';
   if(/\.(ttf|otf|woff2?)$/i.test(name)) return 'fontframe';
   if(/\.(exe|apk|dmg|msi|pkg)$/i.test(name)) return 'devices';
   if(/\.torrent$/i.test(name)) return 'clouddownload';
-  if(/\.(js|jsx|mjs|cjs|tsx|py|html|css|scss|java|go|rs|c|cpp|h|json|xml|sh|yaml|yml|toml|sql)$/i.test(name)) return 'monospace';
+  if(!/\.(ts)$/i.test(name) && isTextDocumentName(name)) return 'monospace';
   const kind = fileKind(name);
   return kind === 'Document' || kind === 'Other' ? 'document' : fallbackIcons[kind];
 }
@@ -54,35 +72,165 @@ export function previewKind(item: DriveItem) {
   if(item.fileType === 1) return 'image';
   if(item.fileType === 2) return 'video';
   if(item.fileType === 3) return 'audio';
-  if(/\.pdf$/i.test(item.name)) return 'pdf';
-  if(textPattern.test(item.name) || ((item.fileType === 4 || item.fileType === 10) && /\.ts$/i.test(item.name))) return 'text';
+  if(isPdfDocumentName(item.name)) return 'pdf';
+  if(/\.ts$/i.test(item.name)) {
+    return item.fileType === 4 || item.fileType === 10 ? 'text' : 'video';
+  }
+  if(isTextDocumentName(item.name)) return 'text';
   const icon = driveIcon(item);
   if(icon === 'image') return 'image';
   if(icon === 'videocamera') return 'video';
   if(icon === 'note') return 'audio';
 }
 
-export type DriveProfile = {name?: string, used?: number, total?: number, vip?: boolean, expiry?: number};
-export type DriveView = 'files' | 'search' | 'trash' | 'shares' | 'tasks' | 'vault' | 'shared';
+export type DriveTrafficPoint = {date: string, traffic: number, count: number};
+export type DriveTrafficStats = {
+  totalRemained: number,
+  totalTraffic: number,
+  totalUsed: number,
+  usedLastDay: number,
+  usedThisMonth: number,
+  callsLastDay: number,
+  purchaseRemainedTraffic: number,
+  rewardRemainedTraffic: number,
+  purchaseTotalTraffic: number,
+  rewardTotalTraffic: number,
+  statistics: DriveTrafficPoint[]
+};
+export type DriveTrafficRecord = {
+  type?: number,
+  size: number,
+  startDate: number,
+  endDate: number,
+  source: number,
+  status: number,
+  description: string
+};
+export type DriveDirectLinkLog = {
+  fileId: string,
+  createTime: number,
+  downloadTime: number,
+  fileName: string,
+  filePath: string,
+  fileSize: number,
+  fileSource: number,
+  traffic: number,
+  url: string
+};
+export type DriveProfile = {
+  name?: string,
+  avatar?: string,
+  used?: number,
+  total?: number,
+  vip?: boolean,
+  vipExpired?: boolean,
+  expiry?: number,
+  trashRetentionDays?: number,
+  vaultUpdated?: number
+};
+export type DriveProxyMode = 'direct' | 'system' | 'custom';
+export type DriveProxyProtocol = 'http' | 'https' | 'socks5';
+export type DriveSettings = {
+  autoDetectMagnet: boolean,
+  autoDetectShare: boolean,
+  proxyMode: DriveProxyMode,
+  proxyProtocol: DriveProxyProtocol,
+  proxyHost: string,
+  proxyPort: number,
+  proxyUsername: string,
+  proxyPassword: string,
+  downloadDir: string,
+  useDefaultDownloadDir: boolean,
+  maxUploadTasks: number,
+  maxDownloadTasks: number,
+  downloadSpeedLimitEnabled: boolean,
+  downloadSpeedLimitKBps: number,
+  downloadBufferMB: number,
+  preventSleepDuringTransfer: boolean
+};
+export const defaultDriveSettings: DriveSettings = {
+  autoDetectMagnet: true,
+  autoDetectShare: true,
+  proxyMode: 'direct',
+  proxyProtocol: 'http',
+  proxyHost: '',
+  proxyPort: 0,
+  proxyUsername: '',
+  proxyPassword: '',
+  downloadDir: '',
+  useDefaultDownloadDir: false,
+  maxUploadTasks: 8,
+  maxDownloadTasks: 8,
+  downloadSpeedLimitEnabled: false,
+  downloadSpeedLimitKBps: 0,
+  downloadBufferMB: 512,
+  preventSleepDuringTransfer: true
+};
+const validTaskCounts = new Set([1, 2, 3, 4, 5, 6, 8, 10]);
+const validBufferSizes = new Set([64, 128, 256, 512, 1024]);
+const validProxyModes = new Set<DriveProxyMode>(['direct', 'system', 'custom']);
+const validProxyProtocols = new Set<DriveProxyProtocol>(['http', 'https', 'socks5']);
+export function normalizeDriveSettings(raw?: Partial<DriveSettings>): DriveSettings {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const maxUploadTasks = Number(src.maxUploadTasks);
+  const maxDownloadTasks = Number(src.maxDownloadTasks);
+  const downloadBufferMB = Number(src.downloadBufferMB);
+  const speed = Number(src.downloadSpeedLimitKBps);
+  const proxyPort = Number(src.proxyPort);
+  return {
+    autoDetectMagnet: typeof src.autoDetectMagnet === 'boolean' ? src.autoDetectMagnet : defaultDriveSettings.autoDetectMagnet,
+    autoDetectShare: typeof src.autoDetectShare === 'boolean' ? src.autoDetectShare : defaultDriveSettings.autoDetectShare,
+    proxyMode: validProxyModes.has(src.proxyMode) ? src.proxyMode : defaultDriveSettings.proxyMode,
+    proxyProtocol: validProxyProtocols.has(src.proxyProtocol) ? src.proxyProtocol : defaultDriveSettings.proxyProtocol,
+    proxyHost: typeof src.proxyHost === 'string' ? src.proxyHost.trim() : defaultDriveSettings.proxyHost,
+    proxyPort: Number.isInteger(proxyPort) && proxyPort >= 1 && proxyPort <= 65535 ? proxyPort : 0,
+    proxyUsername: typeof src.proxyUsername === 'string' ? src.proxyUsername : defaultDriveSettings.proxyUsername,
+    proxyPassword: typeof src.proxyPassword === 'string' ? src.proxyPassword : defaultDriveSettings.proxyPassword,
+    downloadDir: typeof src.downloadDir === 'string' ? src.downloadDir : defaultDriveSettings.downloadDir,
+    useDefaultDownloadDir: typeof src.useDefaultDownloadDir === 'boolean' ? src.useDefaultDownloadDir : defaultDriveSettings.useDefaultDownloadDir,
+    maxUploadTasks: validTaskCounts.has(maxUploadTasks) ? maxUploadTasks : defaultDriveSettings.maxUploadTasks,
+    maxDownloadTasks: validTaskCounts.has(maxDownloadTasks) ? maxDownloadTasks : defaultDriveSettings.maxDownloadTasks,
+    downloadSpeedLimitEnabled: typeof src.downloadSpeedLimitEnabled === 'boolean' ? src.downloadSpeedLimitEnabled : defaultDriveSettings.downloadSpeedLimitEnabled,
+    downloadSpeedLimitKBps: Number.isFinite(speed) && speed > 0 ? Math.floor(speed) : 0,
+    downloadBufferMB: validBufferSizes.has(downloadBufferMB) ? downloadBufferMB : defaultDriveSettings.downloadBufferMB,
+    preventSleepDuringTransfer: typeof src.preventSleepDuringTransfer === 'boolean' ? src.preventSleepDuringTransfer : defaultDriveSettings.preventSleepDuringTransfer
+  };
+}
+export type DriveView = 'files' | 'search' | 'trash' | 'shares' | 'tasks' | 'vault' | 'shared' | 'recent' | 'settings';
 export type DriveAction = 'mkdir' | 'rename' | 'delete' | 'recycle' | 'copy' | 'move' | 'share' | 'unshare' | 'import' | 'offline' |
-  'clearTrash' | 'updateShare' | 'restoreShare' | 'unlock' | 'moveIn' | 'moveOut' | 'retryTask' | 'deleteTask';
+  'clearTrash' | 'clearInvalidShares' | 'updateShare' | 'restoreShare' | 'unlock' | 'moveIn' | 'moveOut' | 'retryTask' | 'deleteTask' |
+  'setDirectLink' | 'unsetDirectLink' | 'getDirectLink' | 'deleteRecent';
 type Args = {
-  op: DriveView | DriveAction | 'status' | 'send' | 'login' | 'logout' | 'profile' | 'upload' | 'download' | 'qrStart' | 'qrPoll' |
-    'preview' | 'detail' | 'taskStatus' | 'cloudTask' | 'resolve' | 'torrent' | 'summary' | 'shareSize' | 'lock',
+  op: 'downloads' | 'clearDownloads' | 'chooseDownloadDir' | 'setTransferConfig' | 'setPowerSave' |
+    DriveView | DriveAction | 'status' | 'send' | 'login' | 'logout' | 'profile' | 'upload' | 'download' | 'qrStart' | 'qrPoll' |
+    'preview' | 'detail' | 'taskStatus' | 'cloudTask' | 'resolve' | 'torrent' | 'summary' | 'shareSize' | 'lock' |
+    'trafficStats' | 'trafficHistory' | 'directLinkLogs' | 'directLinkLimits' | 'setDirectLinkLimits',
   password?: string, vault?: string, ref?: string, kind?: ReturnType<typeof previewKind>, raw?: boolean, deleteFile?: boolean,
-  category?: number, orderBy?: number, sortType?: number, confirm?: boolean, ids?: string[], options?: ShareOptions,
+  shortLink?: boolean,
+  dir?: string, active?: boolean, config?: Partial<DriveSettings>,
+  bizType?: number, groupBy?: number, startDate?: string, endDate?: string, dailyLimit?: number, dailyIpLimit?: number,
+  category?: number, fileTypes?: number[], orderBy?: number, sortType?: number, confirm?: boolean, ids?: string[], options?: ShareOptions,
   cursor?: string, completed?: boolean,
   parentId?: string, id?: string, phone?: string, code?: string, name?: string, url?: string,
-  page?: number, offset?: number, size?: number, gcid?: string
+  page?: number, pageSize?: number, offset?: number, size?: number, gcid?: string
 };
 export type DriveResult = DriveProfile & {
-  root?: string, ref?: string, taskId?: string, status?: number, progress?: number,
+  unlocked?: {root: string, ref: string}, folderId?: string, root?: string, ref?: string, taskId?: string, status?: number, progress?: number,
   size?: number, count?: number, created?: number, updated?: number, duration?: number, width?: number, height?: number, hash?: string,
-  hidden?: number, skipped?: number, providerCode?: number,
+  vaultUpdated?: number, hidden?: number, skipped?: number, providerCode?: number,
   cursor?: string, interval?: number,
+  total?: number,
+  path?: DriveItem[],
+  traffic?: DriveTrafficStats,
+  records?: DriveTrafficRecord[],
+  logs?: DriveDirectLinkLog[],
+  dailyLimit?: number,
+  dailyIpLimit?: number,
+  dir?: string,
   error?: string, signedIn?: boolean, items?: DriveItem[], url?: string, code?: string, done?: boolean
 };
 type Invoke = (key: string, args: Args, bytes?: Uint8Array) => Promise<DriveResult>;
+const uploadHistory = new WeakMap<object, DriveItem[]>();
 const sessions = new WeakMap<object, string>();
 
 // Only a random lookup ID is kept here. The desktop main process encrypts the
@@ -127,9 +275,19 @@ export function driveClient(active: () => boolean) {
 
   const queue = createSerializedQueue();
   let vault: string;
+  let unlocked: DriveResult['unlocked'];
+  function enter() {
+    if(!unlocked) return;
+    vault = unlocked.ref;
+    return unlocked.root;
+  }
+  function leave() {
+    vault = undefined;
+  }
   const lock = () => {
-    if(!vault) return;
-    const ref = vault;
+    if(!unlocked) return;
+    const ref = unlocked.ref;
+    unlocked = undefined;
     vault = undefined;
     return invoke(key, {op: 'lock', ref}).catch(() => {});
   };
@@ -148,7 +306,10 @@ export function driveClient(active: () => boolean) {
     if(!key) throw new Error('Unsupported');
     const before = vault;
     const result = await invoke(key, vault && args.op !== 'logout' ? {...args, vault} : args, bytes);
+    if(args.op === 'status') unlocked = result.unlocked;
+    if(args.op === 'logout' || result.error === 'Expired' || result.error === 'Locked') unlocked = undefined;
     if(args.op === 'unlock' && result.ref) {
+      unlocked = {ref: result.ref, root: result.root};
       vault = result.ref;
       if(!active() || isSessionLeaving(session) || user !== rootScope.myId) lock();
     }
@@ -191,5 +352,84 @@ export function driveClient(active: () => boolean) {
     throw new Error('Pending');
   }
 
-  return {call, upload, lock, persistent: !!desktop && !!user};
+  const uploadStorageKey = () => user ? 'guangya.uploads.' + (Modes.test ? 'test.' : '') + user : undefined;
+  const loadUploadHistory = (): DriveItem[] => {
+    const cached = uploadHistory.get(session);
+    if(cached) return cached;
+    const storageKey = uploadStorageKey();
+    if(storageKey) {
+      try {
+        const raw = JSON.parse(localStorage.getItem(storageKey) || '[]');
+        if(Array.isArray(raw)) {
+          const rows: DriveItem[] = raw.slice(0, 500).map((entry) => ({
+            name: String(entry.name || ''),
+            size: Number(entry.size || 0),
+            status: entry.status === 2 ? 2 : 3,
+            progress: entry.status === 2 ? 100 : Number(entry.progress || 0),
+            ...(entry.updated > 0 && {updated: Number(entry.updated)})
+          })).filter((entry) => entry.name);
+          uploadHistory.set(session, rows);
+          return rows;
+        }
+      } catch{}
+    }
+    return [];
+  };
+  const persistUploadHistory = (rows: DriveItem[]) => {
+    const sliced = rows.slice(0, 500);
+    uploadHistory.set(session, sliced);
+    const storageKey = uploadStorageKey();
+    if(storageKey) {
+      try {
+        if(sliced.length) localStorage.setItem(storageKey, JSON.stringify(sliced));
+        else localStorage.removeItem(storageKey);
+      } catch{}
+    }
+  };
+
+  const settingsStorageKey = () => 'guangya.settings.' + (Modes.test ? 'test.' : '') + (user || 'web');
+  const loadSettings = (): DriveSettings => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(settingsStorageKey()) || '{}');
+      return normalizeDriveSettings(raw);
+    } catch{
+      return {...defaultDriveSettings};
+    }
+  };
+  const saveSettings = (next: DriveSettings) => {
+    const normalized = normalizeDriveSettings(next);
+    try {
+      localStorage.setItem(settingsStorageKey(), JSON.stringify(normalized));
+    } catch{}
+    return normalized;
+  };
+
+  const searchHistoryKey = () => 'guangya.searchHistory.' + (Modes.test ? 'test.' : '') + (user || 'web');
+  const loadSearchHistory = (): string[] => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(searchHistoryKey()) || '[]');
+      if(Array.isArray(raw)) {
+        return raw.filter((entry): entry is string => typeof entry === 'string' && !!entry.trim()).slice(0, 20);
+      }
+    } catch{}
+    return [];
+  };
+  const saveSearchHistory = (entries: string[]) => {
+    const cleaned = entries.map((entry) => entry.trim()).filter(Boolean).slice(0, 20);
+    try {
+      if(cleaned.length) localStorage.setItem(searchHistoryKey(), JSON.stringify(cleaned));
+      else localStorage.removeItem(searchHistoryKey());
+    } catch{}
+    return cleaned;
+  };
+
+  return {
+    call, upload, lock, enter, leave, isUnlocked: () => !!unlocked, persistent: !!desktop && !!user,
+    uploadHistory: loadUploadHistory,
+    saveUploadHistory: persistUploadHistory,
+    loadSettings,
+    saveSettings,
+    searchHistory: loadSearchHistory,
+    saveSearchHistory
+  };
 }

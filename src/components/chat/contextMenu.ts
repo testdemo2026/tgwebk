@@ -50,6 +50,7 @@ import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import showStickersPopup from '@components/popups/stickers';
 import getMediaFromMessage from '@appManagers/utils/messages/getMediaFromMessage';
 import getMessageDownloadOptions from '@appManagers/utils/download/getMessageDownloadOptions';
+import {getManagersSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import canSaveMessageMedia from '@appManagers/utils/messages/canSaveMessageMedia';
 import {addToProfileMusic, getSavedMusicDocument, removeFromProfileMusic} from '@components/savedMusicActions';
 import getGroupedText from '@appManagers/utils/messages/getGroupedText';
@@ -1425,6 +1426,18 @@ export default class ChatContextMenu {
         (this.message as Message.message).pFlags.pinned &&
         await this.managers.appPeersManager.canPinMessage(this.message.peerId) &&
         !useIsFrozen()
+    }, {
+      icon: 'cloud',
+      text: 'Drive.SaveTelegram',
+      onClick: () => {
+        const session = getManagersSession(this.managers);
+        const messages = this.groupedMessages?.length ? this.groupedMessages : [this.message];
+        void import('@components/telegramTransfers').then(({openTransfers}) => {
+          if(!isSessionLeaving(session)) openTransfers(messages);
+        });
+      },
+      verify: () => 'guangya' in window && !this.richMedia && !this.contentNoForwards &&
+        ChatContextMenu.canDownload(this.message, this.target, this.contentNoForwards, this.chat.container)
     }, {
       icon: 'download',
       text: 'MediaViewer.Context.Download',

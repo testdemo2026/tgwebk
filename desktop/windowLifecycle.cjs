@@ -1,6 +1,6 @@
 function configureWindowClose(window, dialog) {
   let requestedClose = false;
-  window.on('close', () => { requestedClose = true; });
+  window.on('close', event => { requestedClose = !event?.defaultPrevented; });
   window.webContents.on('will-prevent-unload', (event) => {
     if(!requestedClose) return;
     requestedClose = false;

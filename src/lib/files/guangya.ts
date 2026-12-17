@@ -25,6 +25,7 @@ export type DriveItem = {
   updated?: number,
   status?: number,
   progress?: number,
+  position?: number, speed?: number, canControl?: boolean, checking?: boolean,
   url?: string,
   code?: string,
   shareStatus?: number,
@@ -141,6 +142,8 @@ export type DriveSettings = {
   proxyPassword: string,
   downloadDir: string,
   useDefaultDownloadDir: boolean,
+  uploadSpeedLimitEnabled: boolean,
+  uploadSpeedLimitKBps: number,
   maxUploadTasks: number,
   maxDownloadTasks: number,
   downloadSpeedLimitEnabled: boolean,
@@ -159,6 +162,8 @@ export const defaultDriveSettings: DriveSettings = {
   proxyPassword: '',
   downloadDir: '',
   useDefaultDownloadDir: false,
+  uploadSpeedLimitEnabled: false,
+  uploadSpeedLimitKBps: 0,
   maxUploadTasks: 8,
   maxDownloadTasks: 8,
   downloadSpeedLimitEnabled: false,
@@ -176,6 +181,7 @@ export function normalizeDriveSettings(raw?: Partial<DriveSettings>): DriveSetti
   const maxDownloadTasks = Number(src.maxDownloadTasks);
   const downloadBufferMB = Number(src.downloadBufferMB);
   const speed = Number(src.downloadSpeedLimitKBps);
+  const uploadSpeed = Number(src.uploadSpeedLimitKBps);
   const proxyPort = Number(src.proxyPort);
   return {
     autoDetectMagnet: typeof src.autoDetectMagnet === 'boolean' ? src.autoDetectMagnet : defaultDriveSettings.autoDetectMagnet,
@@ -190,6 +196,8 @@ export function normalizeDriveSettings(raw?: Partial<DriveSettings>): DriveSetti
     useDefaultDownloadDir: typeof src.useDefaultDownloadDir === 'boolean' ? src.useDefaultDownloadDir : defaultDriveSettings.useDefaultDownloadDir,
     maxUploadTasks: validTaskCounts.has(maxUploadTasks) ? maxUploadTasks : defaultDriveSettings.maxUploadTasks,
     maxDownloadTasks: validTaskCounts.has(maxDownloadTasks) ? maxDownloadTasks : defaultDriveSettings.maxDownloadTasks,
+    uploadSpeedLimitEnabled: src.uploadSpeedLimitEnabled === true,
+    uploadSpeedLimitKBps: Number.isFinite(uploadSpeed) && uploadSpeed > 0 ? Math.floor(uploadSpeed) : 0,
     downloadSpeedLimitEnabled: typeof src.downloadSpeedLimitEnabled === 'boolean' ? src.downloadSpeedLimitEnabled : defaultDriveSettings.downloadSpeedLimitEnabled,
     downloadSpeedLimitKBps: Number.isFinite(speed) && speed > 0 ? Math.floor(speed) : 0,
     downloadBufferMB: validBufferSizes.has(downloadBufferMB) ? downloadBufferMB : defaultDriveSettings.downloadBufferMB,
@@ -201,7 +209,8 @@ export type DriveAction = 'mkdir' | 'rename' | 'delete' | 'recycle' | 'copy' | '
   'clearTrash' | 'clearInvalidShares' | 'updateShare' | 'restoreShare' | 'unlock' | 'moveIn' | 'moveOut' | 'retryTask' | 'deleteTask' |
   'setDirectLink' | 'unsetDirectLink' | 'getDirectLink' | 'deleteRecent';
 type Args = {
-  op: 'downloads' | 'clearDownloads' | 'chooseDownloadDir' | 'setTransferConfig' | 'setPowerSave' |
+  control?: 'pause' | 'resume' | 'cancel',
+  op: 'controlDownloads' | 'downloads' | 'clearDownloads' | 'chooseDownloadDir' | 'setTransferConfig' | 'setPowerSave' |
     DriveView | DriveAction | 'status' | 'send' | 'login' | 'logout' | 'profile' | 'upload' | 'download' | 'qrStart' | 'qrPoll' |
     'preview' | 'detail' | 'taskStatus' | 'cloudTask' | 'resolve' | 'torrent' | 'summary' | 'shareSize' | 'lock' |
     'trafficStats' | 'trafficHistory' | 'directLinkLogs' | 'directLinkLimits' | 'setDirectLinkLimits',
@@ -235,7 +244,7 @@ const sessions = new WeakMap<object, string>();
 
 // Only a random lookup ID is kept here. The desktop main process encrypts the
 // provider session separately. A Telegram account can change its slot on logout.
-function desktopKey(user: PeerId) {
+export function desktopKey(user: PeerId) {
   const name = 'guangya.' + (Modes.test ? 'test.' : '') + user;
   try {
     const saved = localStorage.getItem(name);
@@ -305,7 +314,15 @@ export function driveClient(active: () => boolean) {
     key ||= desktop && user ? desktopKey(user) : sessions.get(session);
     if(!key) throw new Error('Unsupported');
     const before = vault;
-    const result = await invoke(key, vault && args.op !== 'logout' ? {...args, vault} : args, bytes);
+    const request = vault && args.op !== 'logout' ? {...args, vault} : args;
+    let result = await invoke(key, request, bytes);
+    // Another window may be reading the same account while the folder picker opens.
+    for(let attempt = 0; args.op === 'files' && result.error === 'Busy' && attempt < 12; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      check();
+      if(before !== vault) throw new Error('Locked');
+      result = await invoke(key, request, bytes);
+    }
     if(args.op === 'status') unlocked = result.unlocked;
     if(args.op === 'logout' || result.error === 'Expired' || result.error === 'Locked') unlocked = undefined;
     if(args.op === 'unlock' && result.ref) {
@@ -320,7 +337,7 @@ export function driveClient(active: () => boolean) {
   }
 
   // Guangya GCID is SHA-1 over the ordered binary SHA-1 digests of the file blocks.
-  async function upload(file: File, parentId: string, progress: (checking: boolean, percent: number) => void) {
+  async function upload(file: File, parentId: string, progress: (checking: boolean, percent: number, position: number) => void, gate?: (length: number) => Promise<void>) {
     const initialVault = vault;
     const checkUpload = () => {
       check();
@@ -334,16 +351,18 @@ export function driveClient(active: () => boolean) {
       const block = size <= 0x8000000 ? 262144 : size <= 0x10000000 ? 524288 : size <= 0x20000000 ? 1048576 : 2097152;
       const hashes = new Uint8Array(Math.ceil(size / block) * 20);
       for(let i = 0; i < size; i += block) {
+        await gate?.(0);
         checkUpload();
         const bytes = await file.slice(i, i + block).arrayBuffer();
         hashes.set(new Uint8Array(await crypto.subtle.digest('SHA-1', bytes)), i / block * 20);
-        progress(true, Math.floor((i + bytes.byteLength) / size * 100));
+        progress(true, Math.floor((i + bytes.byteLength) / size * 100), i + bytes.byteLength);
       }
       gcid = bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-1', hashes)), '', true);
     }
     for(let offset = 0; offset < size; offset += partSize) {
+      await gate?.(Math.min(partSize, size - offset));
       checkUpload();
-      progress(false, Math.floor(offset / size * 100));
+      progress(false, Math.floor(offset / size * 100), offset);
       const bytes = new Uint8Array(await file.slice(offset, offset + partSize).arrayBuffer());
       checkUpload();
       const result = await call({op: 'upload', name, parentId, size, gcid, offset}, bytes);

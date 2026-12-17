@@ -22,6 +22,13 @@ let bootstrapped = false;
 export async function bootstrapIm(): Promise<void> {
   if(bootstrapped) return;
   bootstrapped = true;
+  if('guangya' in window) {
+    void import('@components/telegramTransfers').then(({startTransfers}) => {
+      rootScope.addEventListener('account_switched', () => startTransfers());
+      rootScope.addEventListener('user_auth', () => startTransfers());
+      startTransfers();
+    });
+  }
 
   await rootScope.managers.appStateManager.pushToState('authState', {_: 'authStateSignedIn'});
 

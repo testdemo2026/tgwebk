@@ -245,6 +245,7 @@ function createClient(request, saved, persist, media) {
   const did = saved?.device || random();
   let auth = saved, pending, transfer, qr, shared, vault;
   let inVault = false;
+  let owner;
 
   async function signIn(result) {
     if(!result.access_token) fail('LoginFailed');
@@ -316,7 +317,8 @@ function createClient(request, saved, persist, media) {
       return userMe(false);
     }
     if(!response.ok) return {};
-    return response.json().catch(() => ({}));
+    return response.text().then(text => JSON.parse(text, (key, value, context) =>
+      typeof value === 'number' && !Number.isSafeInteger(value) ? context.source : value)).catch(() => ({}));
   }
 
   async function api(path, body, retry = true) {
@@ -348,7 +350,7 @@ function createClient(request, saved, persist, media) {
     return result.data ?? {};
   }
 
-  return async({op, phone, code, id, name, page = 0, parentId = '', url, ...args}, bytes) => {
+  return async({op, phone, code, id, name, page = 0, parentId = '', url, ...args}, bytes, runTransfer) => {
     if(op === 'status') return {signedIn: !!auth};
     if(!auth && op === 'qrStart') {
       pending = qr = undefined;
@@ -396,6 +398,17 @@ function createClient(request, saved, persist, media) {
     inVault = !!args.vault;
     if(inVault && (!vault || args.vault !== vault.ref)) fail('Locked');
     if(inVault && !['vault', 'detail', 'preview', 'download', 'mkdir', 'rename', 'copy', 'move', 'moveIn', 'moveOut', 'upload', 'taskStatus', 'offline'].includes(op)) fail('Invalid');
+    if(runTransfer) {
+      if(inVault) fail('Invalid');
+      if(!owner) {
+        const user = await userMe();
+        const info = user?.data || user?.user_info || user?.user || user;
+        const id = info?.sub || info?.id || info?.user_id || info?.userId;
+        if(!id || (typeof id === 'number' && !Number.isSafeInteger(id))) fail('Identity');
+        owner = String(id);
+      }
+      return runTransfer(owner, api, request, fail);
+    }
     if(op === 'vault') {
       if(!inVault) fail('Locked');
       parentId ||= vault.root;

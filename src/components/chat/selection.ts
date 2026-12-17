@@ -51,6 +51,7 @@ import {isWidgetTarget} from '@lib/widgetSandbox/gestures';
 import isSameMessageSelectionGroup, {getMessageSelectionGroup} from '@components/chat/isSameMessageSelectionGroup';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import rootScope from '@lib/rootScope';
+import {getManagersSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 const accumulateMapSet = <T extends {size: number}>(map: Map<any, T>) => {
@@ -532,6 +533,24 @@ export class AppSelection extends EventListenerBase<{
     return flatten([...this.selectedMids.values()].map((set) => [...set])).sort((a, b) => a - b);
   }
 
+  protected transferButton() {
+    if(!('guangya' in window)) return;
+    const button = ButtonIcon('cloud', {ariaLabel: 'Drive.SaveTelegram'});
+    button.title = '保存到光鸭云盘';
+    attachClickEvent(button, async() => {
+      const managers = bindManagersToSession(this.managers);
+      const session = getManagersSession(managers);
+      const messages = await this.getSelectedMessages();
+      const peers = [...new Set(messages.map(message => message?.peerId).filter(Boolean))];
+      const blocked = new Set(await Promise.all(peers.map(async peerId =>
+        await managers.appPeersManager.noForwards(peerId) || await managers.appPeersManager.isPeerRestricted(peerId) ? peerId : undefined
+      )));
+      const {openTransfers} = await import('@components/telegramTransfers');
+      if(!isSessionLeaving(session)) openTransfers(messages.map(message => blocked.has(message?.peerId) ? undefined : message));
+    });
+    return button;
+  }
+
   public getSelectedMessages() {
     const selectedMessagesPromises: Promise<Message.message | Message.messageService>[] = [];
     this.selectedMids.forEach((mids, peerId) => {
@@ -900,6 +919,7 @@ export class SearchSelection extends AppSelection {
           btnCancel,
           this.selectionCountEl,
           this.selectionGotoBtn,
+          this.transferButton(),
           this.selectionForwardBtn,
           this.selectionDeleteBtn
         ].filter(Boolean));
@@ -1358,7 +1378,7 @@ export default class ChatSelection extends AppSelection {
         this.selectionContainer = ChatInputPlate({
           class: 'selection-container',
           left: this.selectionDeleteBtn,
-          center: countButton,
+          center: this.chat.type === ChatType.Scheduled ? countButton : [countButton, this.transferButton()],
           right: rightButton
         }) as HTMLElement;
       }

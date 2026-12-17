@@ -1,3 +1,5 @@
+import FileIcon from '@components/sidebarLeft/tabs/driveFileIcon';
+import {DriveFolders, folderPage, TransferLine, TransferPanel} from '@components/telegramTransfers';
 import {batch as solidBatch, createMemo, createEffect, createSignal, For, onCleanup, onMount, Show} from 'solid-js';
 import {bindDriveMedia, DriveInfo, DrivePreview, fetchDrivePdf, fetchDriveText} from '@components/sidebarLeft/tabs/guangyaPreview';
 import {TrafficPanel} from '@components/sidebarLeft/tabs/guangyaTraffic';
@@ -158,83 +160,6 @@ const glyphs: Partial<Record<DriveIcon, string>> = {
   cloud: 'M9 20a6 6 0 0 1-3-11 7 7 0 0 1 13 1 5 5 0 0 1-3 10M12 20V10l-3 3m3-3 3 3',
   rotate_right: 'M20 10a9 9 0 1 0 0 6M20 4v6h-6'
 };
-// * file tiles in the colours of a chat's documents (`.document.ext-*`), named by their extension
-const tileColors: Partial<Record<Icon, string>> = {
-  image: '#8E6BE6', videocamera: '#E3516B', note: '#F29A2E', archive_box: '#FB8C00', table: '#43A047',
-  statistics_chart: '#F2763B', text: '#5B8FD6', stories_caption: '#78909C', fontframe: '#5C6BC0',
-  devices: '#26A69A', clouddownload: '#26A69A', monospace: '#607D8B'
-};
-const extColors: Record<string, string> = {
-  pdf: '#DF3F40', doc: '#3D8BEB', docx: '#3D8BEB', odt: '#3D8BEB', pages: '#3D8BEB', apk: '#43A047'
-};
-const folderBack = 'M4 2h13.2a4 4 0 0 1 2.9 1.2L23 6h21a4 4 0 0 1 4 4v26a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4Z';
-const folderFront = 'M0 14a4 4 0 0 1 4-4h40a4 4 0 0 1 4 4v22a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4Z';
-
-function folderVariant(item?: DriveItem) {
-  if(!item?.folder) return 'default';
-  if(item.directLink) return 'direct';
-  switch(item.name) {
-    case '来自：分享': return 'share';
-    case '来自：云解压': return 'decompress';
-    case '来自：云添加': return 'cloudAdd';
-    case '来自：上传': return 'upload';
-    case '来自：TOKEN订阅': return 'token';
-    default: return 'default';
-  }
-}
-
-function FileIcon(props: {item?: DriveItem, icon?: Icon, vault?: boolean}) {
-  if(props.vault || (!props.icon && props.item?.folder)) {
-    const variant = () => props.vault ? 'vault' : folderVariant(props.item);
-    return (
-      <span class={driveStyles.folder} data-folder-variant={variant()}>
-        <svg viewBox="0 0 48 40" aria-hidden="true">
-          <path class={driveStyles.folderBack} d={folderBack} />
-          <path d={folderFront} />
-          <Show when={variant() === 'share'}>
-            <path class={driveStyles.folderEmblemFill}
-              d="M25.5 17.5v3.1c-5.4.5-8.9 3.6-10 8.9 2.3-2.5 5.4-3.7 10-3.7v3.2l7.8-5.8-7.8-5.7Z" />
-          </Show>
-          <Show when={variant() === 'decompress'}>
-            <g class={driveStyles.folderEmblemFill}>
-              <rect x="29" y="10" width="5" height="2.4" rx="1" />
-              <rect x="29" y="14.2" width="5" height="2.4" rx="1" />
-              <rect x="29" y="18.4" width="5" height="2.4" rx="1" />
-              <rect x="29" y="22.6" width="5" height="2.4" rx="1" />
-              <rect x="29" y="26.8" width="5" height="2.4" rx="1" />
-              <path d="M28.4 30.8h6.2a1.4 1.4 0 0 1 1.4 1.4v3.4a2.4 2.4 0 0 1-2.4 2.4h-4.2a2.4 2.4 0 0 1-2.4-2.4v-3.4a1.4 1.4 0 0 1 1.4-1.4Zm2.2 2.4a.9.9 0 1 0 1.8 0 .9.9 0 0 0-1.8 0Z" />
-            </g>
-          </Show>
-          <Show when={variant() === 'cloudAdd'}>
-            <path class={driveStyles.folderEmblemStroke}
-              d="M19.8 31.2h-2a4.3 4.3 0 0 1-.6-8.5 5.8 5.8 0 0 1 11.2-.8 4 4 0 0 1 .4 9.3H27M24 32v-7.5m-2.7 2.7L24 24.5l2.7 2.7" />
-          </Show>
-          <Show when={variant() === 'upload'}>
-            <path class={driveStyles.folderEmblemStroke}
-              d="M24 29.5v-9.5m-3.6 3.6L24 20l3.6 3.6M17.5 31.5h13" />
-          </Show>
-          <Show when={variant() === 'token'}>
-            <path class={driveStyles.folderEmblemStroke}
-              d="M21 27.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm3.5-3.5h7m-2.5 0v2.5" />
-          </Show>
-        </svg>
-        <Show when={variant() === 'vault'}><IconTsx icon="lock" /></Show>
-        <Show when={variant() === 'direct'}><IconTsx icon="link" /></Show>
-      </span>
-    );
-  }
-
-  const icon = props.icon || driveIcon(props.item);
-  const ext = !props.icon && /\.([a-z0-9]{1,4})$/i.exec(props.item?.name || '')?.[1].toLowerCase();
-  const color = (ext && extColors[ext]) || tileColors[icon];
-  return (
-    <span class={driveStyles.tile} style={color ? {'--tile-color': color} : undefined}>
-      <Show when={ext} fallback={<IconTsx icon={icon} />}>
-        <span class={driveStyles.tileExt}>{ext}</span>
-      </Show>
-    </span>
-  );
-}
 const navigation = {files: 'folder', tasks: 'down_up', shares: 'forward', trash: 'delete'} as const;
 const modes = {
   columns: ['rightpanel', 'Drive.Columns'], list: ['list', 'Drive.List'], grid: ['apps', 'Drive.Grid']
@@ -372,7 +297,7 @@ export default function Guangya() {
   const [renameSecond, setRenameSecond] = createSignal('');
   const [batch, setBatch] = createSignal<DriveItem[]>();
   const [taskId, setTaskId] = createSignal<string>();
-  const [transfer, setTransfer] = createSignal<'upload' | 'download' | 'cloud'>('cloud');
+  const [transfer, setTransfer] = createSignal<'upload' | 'download' | 'cloud' | 'telegram'>('cloud');
   const [shareSection, setShareSection] = createSignal<'record' | 'directTraffic' | 'shareTraffic'>('record');
   const [uploads, setUploads] = createSignal<DriveItem[]>(client.uploadHistory());
   createEffect(() => client.saveUploadHistory(uploads()));
@@ -687,6 +612,9 @@ export default function Guangya() {
 
   onCleanup(() => {
     active = false;
+    if(uploadControls.size) {
+      client.saveUploadHistory(uploads().map(row => row.canControl ? {...row, canControl: false, status: 3, speed: 0} : row));
+    }
     if(!viewer?.isDetachedWindow || vaultRoot()) {
       void viewer?.closeWhenIdle();
     }
@@ -810,6 +738,7 @@ export default function Guangya() {
         }
         stopScan();
         setSignedIn(true);
+        if(client.persistent) void import('@components/telegramTransfers').then(({startTransfers}) => startTransfers());
         await refresh();
       });
     }, seconds * 1000);
@@ -855,6 +784,7 @@ export default function Guangya() {
     setLoadedPage(0);
     stopScan();
     clearSelection();
+    uploadControls.forEach(entry => entry.cancelled = true);
     setUploads([]);
     setDownloads([]);
     setRecords({pins: []});
@@ -1128,6 +1058,7 @@ export default function Guangya() {
         setCode('');
         setSent(false);
         setSignedIn(true);
+        if(client.persistent) void import('@components/telegramTransfers').then(({startTransfers}) => startTransfers());
         await refresh();
       }
     });
@@ -1185,9 +1116,10 @@ export default function Guangya() {
   async function loadPicker(path: DriveItem[], page = 0) {
     const result = await client.call({op: home().view, parentId: lastItem(path)?.id || '', page});
     setPickPage(page);
-    setPickNext(result.items.length + (result.hidden || 0) + (result.skipped || 0) === 50);
+    const listing = folderPage(result, source().items);
+    setPickNext(listing.next);
     setPickPath(path);
-    setPicker(result.items.filter((item) => item.folder && !source().items.some((file) => file.id === item.id)));
+    setPicker(listing.folders);
   }
 
   function pick(op: 'move' | 'copy') {
@@ -1419,6 +1351,25 @@ export default function Guangya() {
     });
   }
 
+  const uploadControls = new Map<string, {paused: boolean, cancelled: boolean}>();
+  function controlLocal(control: 'pause' | 'resume' | 'cancel', row?: DriveItem) {
+    if(transfer() === 'download') {
+      void run(async() => {
+        const result = await client.call({op: 'controlDownloads', control, ids: row ? [row.id] : undefined});
+        setDownloads(result.items);
+      });
+      return;
+    }
+    setUploads(list => list.map(item => {
+      const entry = uploadControls.get(item.id);
+      if(!entry || row && row.id !== item.id) return item;
+      entry.paused = control === 'pause';
+      entry.cancelled = control === 'cancel';
+      return {...item, status: entry.cancelled ? 4 : entry.paused ? 0 : 1, speed: 0};
+    }));
+  }
+
+  let uploadTail = Promise.resolve();
   function upload(input: HTMLInputElement) {
     const files = Array.from(input.files);
     input.value = '';
@@ -1446,22 +1397,61 @@ export default function Guangya() {
           }
           parent = folders.get(path);
         }
-        const record = {name: file.name, size: file.size, status: 1, progress: 0, updated: Math.floor(Date.now() / 1000)};
-        const track = !vaultRoot();
-        if(track) setUploads((prev) => [record, ...prev].slice(0, 500));
-        try {
+        const record: DriveItem = {id: crypto.randomUUID(), name: file.name, size: file.size, status: 1, progress: 0, updated: Math.floor(Date.now() / 1000)};
+        if(vaultRoot()) {
           await client.upload(file, parent, (checking, percent) => {
-            record.progress = percent;
             setMessage(checking ? 'Drive.Checking' : 'Drive.Upload');
             setProgress(percent);
           });
-          record.status = 2;
-        } catch(error) {
-          record.status = 3;
-          throw error;
-        } finally {
-          if(track) setUploads((prev) => prev.map((entry) => entry === record ? {...record} : entry));
+          continue;
         }
+        const control = {paused: false, cancelled: false};
+        uploadControls.set(record.id, control);
+        setUploads(prev => [{...record, canControl: true}, ...prev]);
+        const publish = (patch: Partial<DriveItem>) => {
+          if(active) setUploads(prev => prev.map(item => item.id === record.id ? {...item, ...patch} : item));
+        };
+        // The ordinary drive client keeps one OSS cursor. Serialize files,
+        // but let the user navigate and operate the queue while it runs.
+        uploadTail = uploadTail.then(async() => {
+          let last = 0, at = 0, next = 0;
+          const gate = async(length: number) => {
+            while(active && !control.cancelled && (control.paused || Date.now() < next)) {
+              await new Promise(resolve => setTimeout(resolve, 150));
+            }
+            if(control.cancelled || !active || !signedIn() || vaultRoot()) throw new Error('Interrupted');
+            const settings = driveSettings();
+            if(length && settings.uploadSpeedLimitEnabled && settings.uploadSpeedLimitKBps) {
+              next = Date.now() + length * 1000 / (settings.uploadSpeedLimitKBps * 1024);
+            }
+          };
+          try {
+            await gate(0);
+            await client.upload(file, parent, (checking, progress, position) => {
+              const now = Date.now();
+              if(checking && now - at < 300) return;
+              const speed = !checking && at && position > last ? Math.round((position - last) * 1000 / Math.max(1, now - at)) : 0;
+              last = position;
+              at = now;
+              publish({checking, progress, position, speed});
+            }, gate);
+            publish({status: 2, progress: 100, position: file.size, checking: false, speed: 0, canControl: false});
+          } catch{
+            publish({status: control.cancelled ? 4 : 3, canControl: false, speed: 0});
+          } finally {
+            uploadControls.delete(record.id);
+          }
+        });
+      }
+      if(!vaultRoot()) {
+        setTransfer('upload');
+        setDone(false);
+        if(view() !== 'tasks') {
+          setLocation(root('tasks'));
+          setItems([]);
+          clearSelection();
+        }
+        return;
       }
       setMessage('Drive.Submitted');
       await refresh();
@@ -1472,9 +1462,9 @@ export default function Guangya() {
     return run(async() => {
       const completed = localTransfer() ? done() : !!location().completed;
       if(transfer() === 'upload') {
-        setUploads((rows) => rows.filter((row) => completed ? row.status !== 2 : row.status === 2));
+        setUploads((rows) => rows.filter((row) => completed ? row.status !== 2 : row.status !== 3 && row.status !== 4));
       } else if(transfer() === 'download') {
-        setDownloads((await client.call({op: 'clearDownloads'})).items);
+        setDownloads((await client.call({op: 'clearDownloads', completed})).items);
       } else {
         const taskIds = items().map((item) => item.id).filter(Boolean);
         if(taskIds.length) await client.call({op: 'deleteTask', ids: taskIds, deleteFile: false});
@@ -1496,7 +1486,7 @@ export default function Guangya() {
   }
 
   createEffect(() => {
-    if(!localTransfer() || transfer() !== 'download' || !downloads().some((entry) => entry.status === 1)) return;
+    if(!localTransfer() || transfer() !== 'download' || !downloads().some((entry) => entry.status === 1 || entry.status === 0)) return;
     const poll = window.setInterval(async() => {
       if(busy()) return;
       try {
@@ -2612,16 +2602,25 @@ export default function Guangya() {
     const ongoingLabel = (): LangPackKey => transfer() === 'upload' ? 'Drive.Uploading' : transfer() === 'download' ? 'Drive.Downloading' : 'Drive.Ongoing';
     const labels = {upload: 'Drive.TransferUpload', download: 'Drive.DownloadFile', cloud: 'Drive.CloudAdd'} as const;
     const hasRows = () => transferRows().length > 0;
-    const hasRunning = () => localTransfer() && transferRows().some((row) => row.status === 1);
-    const hasPaused = () => localTransfer() && transferRows().some((row) => row.status === 0 || row.status === 3 || row.status === 4);
+    const hasRunning = () => localTransfer() && transferRows().some((row) => row.status === 1 && row.canControl);
+    const hasPaused = () => localTransfer() && transferRows().some((row) => row.status === 0 && row.canControl);
     return (
       <div class={driveStyles.transfers}>
         <aside>
+          <Show when={client.persistent}>
+            <button type="button" classList={{[driveStyles.activeTab]: transfer() === 'telegram'}}
+              onClick={() => {setTransfer('telegram'); clearSelection();}}><DriveGlyph icon="cloud" />Telegram 转存</button>
+          </Show>
           <For each={['upload', 'download', 'cloud'] as const}>{(key) => {
             const size = () => key === 'upload' ? uploads().length : key === 'download' ? downloads().length : cloudTotal();
             return (
               <button type="button" disabled={busy()} classList={{[driveStyles.activeTab]: transfer() === key}}
-                onClick={() => {setTransfer(key); setDone(false); clearSelection();}}>
+                onClick={() => {
+                  setTransfer(key);
+                  setDone(false);
+                  clearSelection();
+                  if(key !== 'upload') void run(() => load(location()));
+                }}>
                 <DriveGlyph icon={key === 'cloud' ? 'cloud' : key} />
                 {i18n(labels[key])}
                 <Show when={size()}><small>{size()}</small></Show>
@@ -2630,6 +2629,7 @@ export default function Guangya() {
           }}</For>
         </aside>
         <div class={driveStyles.transferBody}>
+          <Show when={transfer() !== 'telegram'} fallback={<TransferPanel />}>
           <div class={driveStyles.tools}>
             <UploadButton />
             <CloudAddButton />
@@ -2669,10 +2669,10 @@ export default function Guangya() {
                     <DriveGlyph icon="delete" />{i18n('Drive.DeleteAll')}
                   </button>
                 }>
-                  <button type="button" disabled={busy() || !hasPaused()} onClick={() => run(refresh)}>
+                  <button type="button" disabled={busy() || !hasPaused()} onClick={() => controlLocal('resume')}>
                     <DriveGlyph icon="play_outline" />{i18n('Drive.StartAll')}
                   </button>
-                  <button type="button" disabled={busy() || !hasRunning()} onClick={() => {}}>
+                  <button type="button" disabled={busy() || !hasRunning()} onClick={() => controlLocal('pause')}>
                     <DriveGlyph icon="pause_outline" />{i18n('Drive.PauseAll')}
                   </button>
                   <button type="button" disabled={busy() || !hasRows()} onClick={() => setExtra('clear')}>
@@ -2693,7 +2693,18 @@ export default function Guangya() {
                 </div>
               </Show>
             }>
-              <For each={transferRows()}>{(entry) => <Entry item={entry} />}</For>
+              <For each={transferRows()}>{entry => <Show when={localTransfer()} fallback={<Entry item={entry} />}>
+                <TransferLine name={entry.name} size={entry.size} position={entry.status === 2 ? undefined : entry.position}
+                  speed={entry.speed} tone={entry.status === 3 ? 'failed' : entry.status === 2 ? 'done' : ''}
+                  state={entry.status === 2 ? '已完成' : entry.status === 3 ? '未完成' : entry.status === 4 ? '已取消' :
+                    entry.status === 0 ? '已暂停' : entry.checking ? '校验中' : entry.position == null ? '排队中' :
+                      transfer() === 'upload' ? '上传中' : '下载中'}>
+                  <Show when={entry.canControl}>
+                    <button onClick={() => controlLocal(entry.status === 0 ? 'resume' : 'pause', entry)}>{entry.status === 0 ? '继续' : '暂停'}</button>
+                    <button onClick={() => controlLocal('cancel', entry)}>取消</button>
+                  </Show>
+                </TransferLine>
+              </Show>}</For>
             </Show>
             <Show when={!localTransfer() && loadingMore()}>
               <div class={driveStyles.loadMore} role="status">
@@ -2702,6 +2713,7 @@ export default function Guangya() {
               </div>
             </Show>
           </div>
+          </Show>
         </div>
       </div>
     );
@@ -3692,16 +3704,8 @@ export default function Guangya() {
                 <>
                   <h3>{i18n(labels[pending.op])}</h3>
                   <div class={driveStyles.pickText}>{pending.items.map((item) => item.name).join(' · ')}</div>
-                  <div class={driveStyles.path}>{[I18n.format(views[home().view], true), ...pickPath().map((part) => part.name)].join(' / ')}</div>
-                  <Show when={pickPath().length}>
-                    <Menu label="Drive.Parent" icon="arrow_up" click={() => run(() => loadPicker(pickPath().slice(0, -1)))} />
-                  </Show>
-                  <For each={picker()}>{(item) => (
-                    <Row clickable={() => run(() => loadPicker([...pickPath(), item]))} disabled={busy()}>
-                      <Row.Icon icon="folder" noBackground />
-                      <Row.Title>{item.name}</Row.Title>
-                    </Row>
-                  )}</For>
+                  <DriveFolders root={I18n.format(views[home().view], true)} path={pickPath()} folders={picker()}
+                    busy={busy()} browse={next => run(() => loadPicker(next))} />
                   <Show when={pickPage() || pickNext()}>
                     <div class={driveStyles.pager}>
                       <Button label="Downloads.Previous" disabled={!pickPage()} click={() => run(() => loadPicker(pickPath(), pickPage() - 1))} />

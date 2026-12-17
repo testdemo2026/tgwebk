@@ -41,16 +41,44 @@ function transfer(target?: FileSystemFileHandle, size = media.size) {
 }
 
 describe('parallel downloads', () => {
-  it('uses tdl defaults and bounds prefetch even if the first part stalls', async() => {
-    expect(prefs).toMatchObject({threads: 4, tasks: 2, pool: 8, partSize: MIB, delay: 0});
-    const {requests, answer, result} = transfer(undefined, 12 * MIB);
+  it('uses the desktop defaults and bounds prefetch even if the first part stalls', async() => {
+    expect(prefs).toMatchObject({threads: 8, tasks: 2, pool: 8, partSize: MIB, delay: 0});
+    const {requests, answer, result} = transfer(undefined, 24 * MIB);
     await pause(0);
-    for(let i = 1; i < 8; ++i) await answer(i);
-    expect(requests).toHaveLength(8);
+    for(let i = 1; i < 16; ++i) await answer(i);
+    expect(requests).toHaveLength(16);
     await answer(0);
-    expect(requests).toHaveLength(12);
-    for(let i = 8; i < 12; ++i) await answer(i);
-    expect((await result).size).toBe(12 * MIB);
+    expect(requests).toHaveLength(24);
+    for(let i = 16; i < 24; ++i) await answer(i);
+    expect((await result).size).toBe(24 * MIB);
+  });
+
+  it('refills the high-speed request window while resume storage is still writing', async() => {
+    const writes = deferredPromise<void>();
+    const requests: number[] = [];
+    const manager = makeDownloadingFileManager({
+      rootScope: {myId: 123, dispatchEvent: noop},
+      appDocsManager: {getDoc: () => media},
+      async requestFilePart({offset, limit}: {offset: number, limit: number}) {
+        requests.push(offset);
+        return {_: 'upload.file', bytes: new Uint8Array(Math.min(limit, media.size - offset))};
+      }
+    });
+    Object.assign((manager as any).cacheStorage, {
+      getFile: async() => {throw new Error('Missing');},
+      saveFile: async() => writes,
+      delete: async() => true
+    });
+    vi.stubGlobal('crypto', webcrypto);
+    try {
+      const result = manager.downloadMedia({media, parallel: {...prefs, threads: 2}});
+      await vi.waitFor(() => expect(requests).toEqual([0, MIB, 2 * MIB, 3 * MIB]));
+      writes.resolve();
+      expect((await result).size).toBe(media.size);
+    } finally {
+      writes.resolve();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('resumes after cancellation, refetches a damaged part and commits the exact bytes', async() => {

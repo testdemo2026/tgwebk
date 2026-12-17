@@ -993,7 +993,10 @@ export class ApiFileManager extends AppManager {
         p.writer = p.getWriter();
       });
 
-      const maxRequests = parallel ? parallelism(size, parallel.threads) : Infinity;
+      // The DC budget already bounds the network. Keep just a window of
+      // ordinary file parts waiting for it instead of enqueuing an entire film.
+      const dcWindow = (this.rootScope.premium ? PREMIUM_DOWNLOAD_DELTA : REGULAR_DOWNLOAD_DELTA) * MIN_PART_SIZE;
+      const maxRequests = parallel ? parallelism(size, parallel.threads) : Math.max(1, Math.ceil(dcWindow / limitPart));
       const resumable = parallel?.resume && this.rootScope.myId && size > limitPart &&
         (location._ === 'inputDocumentFileLocation' || location._ === 'inputPhotoFileLocation');
       const parts = resumable && new ResumeParts(this.getFileStorage(),
@@ -1060,6 +1063,14 @@ export class ApiFileManager extends AppManager {
 
           const bytes = cached || result.bytes;
           const byteLength = bytes.byteLength;
+          // Start the next network read while this part is hashed and stored.
+          // The second window still counts all parts awaiting an ordered write.
+          if(parallel && !isWebFile && size && byteLength !== expected) throw makeError('DOWNLOAD_SIZE_MISMATCH');
+          if(parallel) {
+            --outstanding;
+            ++buffered;
+            refill();
+          }
           if(parts) {
             if(cached) progress.reused = (progress.reused || 0) + byteLength;
             else if(byteLength === expected) await parts.save(offset, bytes);
@@ -1072,14 +1083,6 @@ export class ApiFileManager extends AppManager {
             size = result.size;
           }
 
-          if(parallel && !isWebFile && size && byteLength !== Math.min(limitPart, size - offset)) {
-            throw makeError('DOWNLOAD_SIZE_MISMATCH');
-          }
-          if(parallel) {
-            --outstanding;
-            ++buffered;
-            refill();
-          }
           const isFinal = (offset + limitPart) >= size || !byteLength;
           if(byteLength) {
             done += byteLength;

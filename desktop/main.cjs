@@ -25,6 +25,7 @@ const origin = new URL(entry).host;
 const scheme = new URL(entry).protocol;
 const MEDIA_VIEWER_FRAME_NAME = 'tweb-media-viewer';
 let mainWindow;
+let transferActivity;
 const mediaViewerWindows = new Set();
 const cloudDriveWindows = new Map();
 
@@ -114,6 +115,7 @@ function createWindow() {
     mainWindow.setTitle(count + app.getName());
   });
   mainWindow.once('ready-to-show', () => mainWindow.show());
+  transferActivity = require('./drive/background.cjs').attachTransferBackground(mainWindow);
   configureWindowClose(mainWindow, dialog);
   mainWindow.on('closed', () => {
     for(const win of Array.from(mediaViewerWindows)) {
@@ -299,7 +301,13 @@ if(!app.requestSingleInstanceLock()) {
       return driveSession.fetch(typeof url === 'string' ? url : url.href, nextInit);
     };
     const driveStorage = require('./drive/storage.cjs').createDriveStorage(storage.paths.userData, safeStorage);
-    const drive = require('./drive/bridge.cjs').createBridge(driveRequest, driveStorage);
+    let transfers;
+    const drive = require('./drive/bridge.cjs').createBridge(driveRequest, driveStorage, {
+      run(...args) {
+        transfers ||= require('./drive/transfers.cjs').createTransfers(path.join(driveDownloadsDir, 'transfers'), safeStorage, active => transferActivity(active));
+        return transfers.run(...args);
+      }
+    });
     const mediaPath = require('./drive/media.cjs').path;
     protocol.handle(development ? 'http' : 'tweb', (request) => {
       const pathname = new URL(request.url).pathname;
@@ -342,6 +350,7 @@ if(!app.requestSingleInstanceLock()) {
     // The writer can finish before Chromium commits its temporary file.
     const receipts = new Map();
     const driveDownloads = new Map();
+    const activeDriveDownloads = new Map();
     const driveTransferConfig = new Map();
     const pendingDrive = new Map();
     let drivePowerSaveId;
@@ -409,14 +418,27 @@ if(!app.requestSingleInstanceLock()) {
         if(pendingItem) {
           const {key: driveKey, record} = pendingItem;
           if(!pendingDrive.get(address).length) pendingDrive.delete(address);
+          activeDriveDownloads.set(record, item);
+          record.canControl = true;
+          let sampleTime = Date.now(), previous = 0;
           const update = () => {
+            const now = Date.now();
+            record.position = item.getReceivedBytes();
+            if(now - sampleTime >= 500) {
+              record.speed = Math.max(0, Math.round((record.position - previous) * 1000 / (now - sampleTime)));
+              previous = record.position;
+              sampleTime = now;
+            }
             record.size = item.getTotalBytes();
             record.progress = record.size > 0 ? Math.floor(item.getReceivedBytes() * 100 / record.size) : 0;
           };
           update();
           item.on('updated', update);
           item.once('done', (_, state) => {
-            record.status = state === 'completed' ? 2 : 3;
+            activeDriveDownloads.delete(record);
+            record.canControl = false;
+            record.speed = 0;
+            record.status = state === 'completed' ? 2 : state === 'cancelled' ? 4 : 3;
             if(record.status === 2) record.progress = 100;
             saveDriveDownloads(driveKey);
           });
@@ -480,23 +502,41 @@ if(!app.requestSingleInstanceLock()) {
         setDrivePowerSave(!!args.active);
         return {};
       }
+      if(args.op === 'controlDownloads') {
+        const rows = readDriveDownloads(key);
+        for(const record of rows) {
+          if(args.ids && !args.ids.includes(record.id)) continue;
+          const item = activeDriveDownloads.get(record);
+          if(!item) continue;
+          if(args.control === 'pause' && record.status === 1) {
+            item.pause();
+            record.status = item.isPaused() ? 0 : 1;
+            record.speed = 0;
+          } else if(args.control === 'resume' && record.status === 0 && item.canResume()) {
+            item.resume();
+            record.status = item.isPaused() ? 0 : 1;
+          } else if(args.control === 'cancel') item.cancel();
+        }
+        return {items: rows};
+      }
       if(args.op === 'downloads' || args.op === 'clearDownloads') {
         const rows = readDriveDownloads(key);
         if(args.op === 'clearDownloads') {
-          driveDownloads.set(key, rows.filter(row => row.status === 1));
+          driveDownloads.set(key, rows.filter(row => row.status === 1 || row.status === 0 || (row.status === 2) !== !!args.completed));
           saveDriveDownloads(key);
         }
         return {items: driveDownloads.get(key) || []};
       }
       const result = await drive(key, args, bytes);
       if(args.op === 'logout' || result.error === 'Expired') {
+        transferActivity(false);
         removeDriveDownloads(key);
         driveTransferConfig.delete(key);
         setDrivePowerSave(false);
       }
       if(args.op === 'download' && result.url && fromApp(event)) {
         if(!args.vault && !args.ref) {
-          const record = {name: args.name || 'Download', status: 1, progress: 0, updated: Math.floor(Date.now() / 1000)};
+          const record = {id: require('node:crypto').randomUUID(), name: args.name || 'Download', status: 1, progress: 0, updated: Math.floor(Date.now() / 1000)};
           const existing = readDriveDownloads(key);
           driveDownloads.set(key, [record, ...existing].slice(0, 500));
           saveDriveDownloads(key);

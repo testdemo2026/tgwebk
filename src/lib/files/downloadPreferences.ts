@@ -26,7 +26,7 @@ export type DownloadPreferences = Record<keyof typeof tuning, number> & {
 };
 
 export const defaults: DownloadPreferences = {
-  threads: 4, tasks: 2, partSize: MIB, pool: 8, delay: 0,
+  threads: 8, tasks: 2, partSize: MIB, pool: 8, delay: 0,
   resume: true, skipSame: false, newestFirst: false, group: false, rewrite: false, prefix: true, extensions: '', exclude: false
 };
 

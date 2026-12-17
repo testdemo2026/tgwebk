@@ -4,7 +4,7 @@ const {createMedia, path} = require('./media.cjs');
 const {createClient} = require('./client.cjs');
 const {partSize} = require('./upload.cjs');
 
-function createBridge(request = fetch, storage) {
+function createBridge(request = fetch, storage, transfers) {
   const media = createMedia(request);
   const sessions = new Map();
   async function stored(operation) {
@@ -15,7 +15,19 @@ function createBridge(request = fetch, storage) {
     }
   }
 
+  // Keep auth refresh and vault selection serialized. File I/O and signed OSS
+  // requests run outside that lock, so they can overlap across different jobs.
   async function invoke(key, args, bytes) {
+    const result = await dispatch(key, args, bytes);
+    if(typeof result !== 'function') return result;
+    try {
+      return await result();
+    } catch(error) {
+      return {error: error.reason || 'Failed'};
+    }
+  }
+
+  async function dispatch(key, args, bytes, internal) {
     if(typeof key !== 'string' || !/^[\da-f-]{36}$/.test(key) || !args || bytes?.length > partSize) return {error: 'Invalid'};
     if(!sessions.has(key)) {
       if(!storage && args.op === 'status') return {signedIn: false};
@@ -33,7 +45,13 @@ function createBridge(request = fetch, storage) {
       }
     }
     if(args.vault && session.vault !== args.vault) return {error: 'Locked'};
+    if(session.transfer) {
+      await session.transfer;
+      return dispatch(key, args, bytes, internal);
+    }
     if(session.busy) return {error: 'Busy'};
+    let release;
+    if(args.op === 'telegramTransfer') session.transfer = new Promise(resolve => { release = resolve; });
     clearTimeout(session.timer);
     session.busy = true;
     session.private = !!args.vault;
@@ -49,7 +67,26 @@ function createBridge(request = fetch, storage) {
         const persist = storage && ((next) => stored(() => storage.save(key, next)));
         session.call = createClient(request, saved, persist, (address, kind, thumb) => media.register(session.private ? session : key, address, kind, thumb));
       }
-      const result = await session.call(args, bytes);
+      const run = internal || (args.op === 'telegramTransfer' && transfers ?
+        (owner, _api, request, fail) => () => {
+          const api = async(path, body) => {
+            for(;;) {
+              if(sessions.get(key) !== session) fail('AccountChanged');
+              const result = await dispatch(key, {op: 'telegramTransfer'}, undefined, async(current, call) => {
+                if(current !== owner || sessions.get(key) !== session) fail('AccountChanged');
+                return {value: await call(path, body)};
+              });
+              if(result.error === 'Busy') {
+                await new Promise(resolve => setTimeout(resolve, 100));
+                continue;
+              }
+              if(result.error) fail(result.error, result.providerCode);
+              return result.value;
+            }
+          };
+          return transfers.run(key, owner, args, bytes, api, request, fail);
+        } : undefined);
+      const result = await session.call(args, bytes, run);
       if(args.op === 'unlock') {
         media.clear(session);
         session.vault = result.ref;
@@ -82,6 +119,8 @@ function createBridge(request = fetch, storage) {
         await session.call({op: 'lock', ref}).catch(() => {});
       }
       session.busy = false;
+      session.transfer = undefined;
+      release?.();
       if(sessions.get(key) === session && !session.vault) {
         session.timer = setTimeout(() => drop(key), 3600000);
         session.timer.unref();

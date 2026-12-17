@@ -40,6 +40,7 @@ import {AppManager} from '@appManagers/manager';
 import getPhotoMediaInput from '@appManagers/utils/photos/getPhotoMediaInput';
 import parseMarkdown from '@lib/richTextProcessor/parseMarkdown';
 import {exportMessage, type ExportOptions} from '@appManagers/utils/messages/exportChat';
+import {telegramTransfer} from '@appManagers/utils/messages/telegramTransfer';
 import getMessageDownloadOptions from '@appManagers/utils/download/getMessageDownloadOptions';
 import canSaveMessageMedia from '@appManagers/utils/messages/canSaveMessageMedia';
 import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
@@ -15031,6 +15032,21 @@ export class AppMessagesManager extends AppManager {
     if(this.appPeersManager.noForwards(peerId) || await this.appPeersManager.isPeerRestricted(peerId)) {
       throw new Error('CHAT_FORWARDS_RESTRICTED');
     }
+  }
+
+  public async readTelegramTransfer(peerId: PeerId, mid: number, source: string, size: number, offset: number, limit = 524288, downloadPool?: number) {
+    if(![262144, 524288, 1048576].includes(limit) || offset < 0 || offset >= size || offset % limit) throw new Error('Invalid');
+    const message = await this.reloadMessage(peerId, mid);
+    await this.checkChatExportAccess(peerId);
+    if(message?.peerId !== peerId || message.mid !== mid || this.isEphemeralMessage(message)) {
+      throw new Error('Unavailable');
+    }
+    const entry = telegramTransfer(message);
+    if(!entry || entry.file.source !== source || entry.file.size !== size) throw new Error('Changed');
+    const {dcId, location} = entry.options;
+    if(location._ !== 'inputDocumentFileLocation' && location._ !== 'inputPhotoFileLocation') throw new Error('Unavailable');
+    const part = await this.apiFileManager.requestFilePart({dcId, location, offset, limit, downloadPool});
+    return part.bytes;
   }
 
   public async getChatImportPage(peerId: PeerId, ids: number[]) {

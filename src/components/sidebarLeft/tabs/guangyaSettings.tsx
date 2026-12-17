@@ -1,4 +1,4 @@
-import {createSignal, Show} from 'solid-js';
+import {createSignal, For, Show} from 'solid-js';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import RadioFieldTsx from '@components/radioFieldTsx';
 import Row from '@components/rowTsx';
@@ -282,45 +282,51 @@ export function DriveSettingsView(props: {
               </Row>
             </Section>
             <Section name="Drive.SettingsSpeedGroup" class={driveStyles.settingsSection}>
-              <div class={driveStyles.settingsRow}>
-                <span class={driveStyles.settingsRowTitle}>{i18n('Drive.SettingsSpeedDownload')}</span>
-                <div class={driveStyles.settingsSpeed}>
-                  <label class={driveStyles.settingsRadio}>
-                    <RadioFieldTsx
-                      name="drive-download-speed"
-                      value="unlimited"
-                      checked={!props.settings.downloadSpeedLimitEnabled}
-                      onChange={(checked) => checked && props.onUpdate({downloadSpeedLimitEnabled: false})}
-                    />
-                    <span>{i18n('Drive.SettingsSpeedUnlimited')}</span>
-                  </label>
-                  <label class={driveStyles.settingsRadio}>
-                    <RadioFieldTsx
-                      name="drive-download-speed"
-                      value="limited"
-                      checked={props.settings.downloadSpeedLimitEnabled}
-                      onChange={(checked) => checked && props.onUpdate({downloadSpeedLimitEnabled: true})}
-                    />
-                    <span>{i18n('Drive.SettingsSpeedLimitTo')}</span>
-                  </label>
-                  <div class={driveStyles.settingsSpeedInput} classList={{[driveStyles.settingsSpeedInputDisabled]: !props.settings.downloadSpeedLimitEnabled}}>
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      inputMode="numeric"
-                      disabled={!props.settings.downloadSpeedLimitEnabled}
-                      placeholder={I18n.format('Drive.SettingsSpeedPlaceholder', true)}
-                      value={props.settings.downloadSpeedLimitKBps > 0 ? props.settings.downloadSpeedLimitKBps : ''}
-                      onInput={(event) => {
-                        const raw = event.currentTarget.value.replace(/[^\d]/g, '');
-                        props.onUpdate({downloadSpeedLimitKBps: raw ? Number(raw) : 0});
-                      }}
-                    />
-                    <span>KB/s</span>
+              <For each={['download', 'upload'] as const}>{direction => {
+                const enabled = direction === 'download' ? 'downloadSpeedLimitEnabled' : 'uploadSpeedLimitEnabled';
+                const limit = direction === 'download' ? 'downloadSpeedLimitKBps' : 'uploadSpeedLimitKBps';
+                return (
+                  <div class={driveStyles.settingsRow}>
+                    <span class={driveStyles.settingsRowTitle}>{i18n(direction === 'download' ? 'Drive.SettingsSpeedDownload' : 'Drive.TransferUpload')}</span>
+                    <div class={driveStyles.settingsSpeed}>
+                      <label class={driveStyles.settingsRadio}>
+                        <RadioFieldTsx
+                          name={'drive-' + direction + '-speed'}
+                          value="unlimited"
+                          checked={!props.settings[enabled]}
+                          onChange={(checked) => checked && props.onUpdate({[enabled]: false})}
+                        />
+                        <span>{i18n('Drive.SettingsSpeedUnlimited')}</span>
+                      </label>
+                      <label class={driveStyles.settingsRadio}>
+                        <RadioFieldTsx
+                          name={'drive-' + direction + '-speed'}
+                          value="limited"
+                          checked={props.settings[enabled]}
+                          onChange={(checked) => checked && props.onUpdate({[enabled]: true})}
+                        />
+                        <span>{i18n('Drive.SettingsSpeedLimitTo')}</span>
+                      </label>
+                      <div class={driveStyles.settingsSpeedInput} classList={{[driveStyles.settingsSpeedInputDisabled]: !props.settings[enabled]}}>
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          inputMode="numeric"
+                          disabled={!props.settings[enabled]}
+                          placeholder={I18n.format('Drive.SettingsSpeedPlaceholder', true)}
+                          value={props.settings[limit] > 0 ? props.settings[limit] : ''}
+                          onInput={(event) => {
+                            const raw = event.currentTarget.value.replace(/[^\d]/g, '');
+                            props.onUpdate({[limit]: raw ? Number(raw) : 0});
+                          }}
+                        />
+                        <span>KB/s</span>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
+                );
+              }}</For>
             </Section>
             <Section name="Drive.SettingsOtherGroup" class={driveStyles.settingsSection}>
               <Row class={driveStyles.settingsControlRow}>

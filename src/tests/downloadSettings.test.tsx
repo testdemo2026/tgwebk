@@ -43,7 +43,7 @@ describe('download settings', () => {
       toggle.click();
       expect(offerParallelDownload(rootScope.myId)).toBe(true);
       expect(container.querySelectorAll('bdi')).toHaveLength(2);
-      expect(container.textContent).toContain('4');
+      expect(container.textContent).toContain(String(defaults.threads));
     } finally {
       dispose();
     }

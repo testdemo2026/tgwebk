@@ -28,12 +28,12 @@ async function oss(request, token, method, query, body, type = 'application/octe
     }
   });
   const xml = await response.text();
-  if(!response.ok || xml.includes('<Error>')) throw new Error('OSS upload failed');
+  if(!response.ok || xml.includes('<Error>')) throw Object.assign(new Error('OSS upload failed'), {stale: /<Code>(SecurityTokenExpired|InvalidAccessKeyId|NoSuchUpload|InvalidSecurityToken|ExpiredToken)<\/Code>/.test(xml)});
   return {xml, etag: response.headers.get('etag')?.replaceAll('"', '')};
 }
 
-async function upload(api, state, {name, size, parentId, gcid, offset}, bytes, request, fail) {
-  if(offset === 0) {
+async function upload(api, state, {name, size, parentId, gcid, offset}, bytes, request, fail, checkpoint, confirmed) {
+  if(!offset && (!checkpoint || !state)) {
     if(!name || !Number.isSafeInteger(size) || size <= 0 || size > 10000 * partSize) fail('Invalid');
     const small = size < 1024 * 1024;
     if(small && bytes?.length !== size || !small && !/^[A-F0-9]{40}$/.test(gcid)) fail('Invalid');
@@ -50,27 +50,44 @@ async function upload(api, state, {name, size, parentId, gcid, offset}, bytes, r
       if(!state.uploadId) fail();
     }
   }
+  const {token, parts, uploadId} = state || {};
+  if(checkpoint && !state.received) {
+    await checkpoint(state);
+  }
+  if(state?.verifying) return verify();
   if(!state || state.received !== offset || state.size !== size) fail('Invalid');
-  const {token, parts, uploadId} = state;
-  if(uploadId) {
+  if(uploadId && offset < size) {
     if(bytes?.length !== Math.min(partSize, size - offset)) fail('Invalid');
     const partNumber = String(parts.length + 1);
     const {etag} = await oss(request, token, 'PUT', {partNumber, uploadId}, bytes);
     if(!etag || /[<>&]/.test(etag)) fail();
     parts.push('<Part><PartNumber>' + partNumber + '</PartNumber><ETag>"' + etag + '"</ETag></Part>');
     state.received += bytes.length;
+    await checkpoint?.(state);
     if(state.received < size) return state;
+  }
+  if(uploadId) {
     const xml = '<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload>' + parts.join('') + '</CompleteMultipartUpload>';
     await oss(request, token, 'POST', {uploadId}, Buffer.from(xml), 'application/xml');
   }
-  for(let attempt = 0; ; ++attempt) {
-    try {
-      const info = await api('file/get_info_by_task_id', {taskId: token.taskId});
-      if(info.fileId || info.fileInfo?.fileId) return;
-      fail('Pending');
-    } catch(error) {
-      if(error.reason !== 'Pending' || attempt === 3) throw error;
-      await wait(2000);
+  state.verifying = true;
+  await checkpoint?.(state);
+  return verify();
+
+  async function verify() {
+    for(let attempt = 0; ; ++attempt) {
+      try {
+        const info = await api('file/get_info_by_task_id', {taskId: token.taskId});
+        const fileId = info.fileId || info.fileInfo?.fileId;
+        if(fileId) {
+          confirmed?.(String(fileId));
+          return;
+        }
+        fail('Pending');
+      } catch(error) {
+        if(error.reason !== 'Pending' || attempt === 3) throw error;
+        await wait(2000);
+      }
     }
   }
 }

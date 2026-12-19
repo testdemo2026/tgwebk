@@ -1,3 +1,5 @@
+import {driveSettingsFor} from '@lib/files/driveSettings';
+import {downloadModeKey} from '@lib/files/downloadMode';
 import IDBStorage from '@lib/files/idb';
 import {MIB} from '@appManagers/utils/download/parallelDownload';
 
@@ -38,9 +40,22 @@ export const desktopDownloads = (window as Window & {
     saved(key: string): Promise<{name: string, size: number}>,
     show(name: string, size: number, directory: string, open: boolean): Promise<boolean>,
     selected(name: string): Promise<string | undefined>,
-    exists(name: string, size: number): Promise<boolean>
+    folder(account: string, dir: string, mode: 'change' | 'once' | 'default'): Promise<string | undefined>,
+    target(key: string, dir: string): Promise<void>,
+    exists(name: string, size: number, dir?: string): Promise<boolean>
   }
 }).desktopDownloads;
+
+// The two settings screens share a per-account path. A download only
+// borrows its selection, including when a missing default needs a fallback.
+export async function desktopDirectory(user: PeerId, change = false) {
+  const {loadSettings, saveSettings} = driveSettingsFor(user);
+  const {downloadDir, useDefaultDownloadDir} = loadSettings();
+  const dir = await desktopDownloads.folder(downloadModeKey(user), downloadDir,
+    change ? 'change' : useDefaultDownloadDir ? 'default' : 'once');
+  if(dir && change) saveSettings({downloadDir: dir});
+  return dir;
+}
 
 const storage = new IDBStorage({name: 'tweb-downloads', version: 1, stores: [{name: 'preferences'}]}, 'preferences');
 
@@ -51,6 +66,15 @@ export const downloadHistory = {
 
 export async function readPreferences(user: PeerId) {
   const prefs = {...defaults, ...await storage.get<DownloadPreferences>(String(user))};
+  if(desktopDownloads?.folder && prefs.destination) {
+    const settings = driveSettingsFor(user);
+    if(prefs.destinationPath && !settings.loadSettings().downloadDir) {
+      settings.saveSettings({downloadDir: prefs.destinationPath});
+    }
+    // Native desktop saves use one path for ordinary and parallel transfers.
+    delete prefs.destination;
+    delete prefs.destinationPath;
+  }
   for(const key of Object.keys(tuning) as (keyof typeof tuning)[]) {
     if(!tuning[key].includes(prefs[key])) prefs[key] = defaults[key];
   }

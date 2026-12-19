@@ -1,21 +1,27 @@
-import {createMemo, createSignal, For, JSX, onCleanup, onMount, Show} from 'solid-js';
+import {createMemo, createSignal, For, onCleanup, onMount, Show} from 'solid-js';
 import {render} from 'solid-js/web';
 import type {MyMessage} from '@appManagers/appMessagesManager';
 import {telegramTransfer, TransferFile} from '@appManagers/utils/messages/telegramTransfer';
 import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
-import {driveClient, DriveItem, DriveResult} from '@lib/files/guangya';
-import {transferCommands, TransferRow} from '@lib/files/transferRunner';
+import {driveClient, DriveItem, DriveResult, DriveSettings} from '@lib/files/guangya';
+import {transferCommands} from '@lib/files/transferRunner';
+import {offerParallelDownload} from '@lib/files/downloadMode';
 import {readPreferences} from '@lib/files/downloadPreferences';
+import {fileKind} from '@appManagers/utils/messages/exportChat';
+import getPeerTitleText from '@components/wrappers/getPeerTitleText';
+import {hideToast, toast} from '@components/toast';
 import rootScope from '@lib/rootScope';
 import formatBytes from '@helpers/formatBytes';
+import {TransferLine} from '@components/transferLine';
 import FileIcon from '@components/sidebarLeft/tabs/driveFileIcon';
 import {IconTsx} from '@components/iconTsx';
 import styles from '@components/telegramTransfers.module.scss';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
-export {startTransfers} from '@lib/files/transferRunner';
+export {restoreTransfers} from '@lib/files/transferRunner';
 
 const reasons: Record<string, string> = {
-  batch: '本次重复', queued: '已在队列', saved: '已转存', content: '内容相同'
+  batch: '本次重复', queued: '已在队列', saved: '已转存'
 };
 
 export function folderPage(result: DriveResult, exclude: DriveItem[] = []) {
@@ -43,44 +49,87 @@ export function DriveFolders(props: {path: DriveItem[], folders: DriveItem[], ro
   </div>;
 }
 
-function remaining(seconds: number) {
-  if(seconds < 60) return Math.ceil(seconds) + ' 秒';
-  if(seconds < 3600) return Math.ceil(seconds / 60) + ' 分钟';
-  return (seconds / 3600).toFixed(1) + ' 小时';
+const categories = {Video: '视频', Image: '图片', Audio: '音频', Archive: '压缩包', Document: '文档', Other: '其他'};
+
+export function transferCategory(file: TransferFile) {
+  if(/\.(exe|msi|apk|apks|xapk|dmg|pkg|ipa|deb|rpm|appimage)$/i.test(file.name) ||
+    file.mime === 'application/vnd.android.package-archive') return '应用程序';
+  if(file.mime === 'application/pdf' || /\.(srt|ass|vtt|ods|odp|mobi|azw3)$/i.test(file.name)) return '文档';
+  return categories[fileKind(file.name, file.mime)];
 }
 
-export function TransferLine(props: {
-  name: string, size: number, position?: number, speed?: number, state: string, detail?: string,
-  tone?: string, children?: JSX.Element
-}) {
-  const bytes = () => Math.min(props.size || Infinity, props.position || 0);
-  const percent = () => Math.min(100, Math.floor(bytes() * 100 / props.size));
-  return <div class={styles.line} data-tone={props.tone}>
-    <FileIcon item={{name: props.name}} />
-    <div class={styles.body}>
-      <div class={styles.title}><bdi title={props.name}>{props.name}</bdi><strong>{props.state}</strong></div>
-      <Show when={props.position != null && props.size > 0}>
-        <progress aria-label={props.name} max={props.size} value={bytes()} />
-      </Show>
-      <small title={props.detail}>
-        <Show when={props.position != null && props.size > 0}>{percent()}% · {formatBytes(bytes())} / </Show>
-        {props.size ? formatBytes(props.size) : '大小未知'}
-        <Show when={props.speed > 0}> · {formatBytes(props.speed)}/s
-          <Show when={props.size > bytes()}> · 约 {remaining((props.size - bytes()) / props.speed)}</Show>
-        </Show>
-        <Show when={props.detail}> · {props.detail}</Show>
-      </small>
-    </div>
-    <div class={styles.actions}>{props.children}</div>
-  </div>;
+async function organize(files: TransferFile[], settings: DriveSettings) {
+  const titles = new Map<PeerId, string>();
+  if(settings.telegramByChat) {
+    await Promise.all([...new Set(files.map(file => file.peerId))].map(async peerId => {
+      const title = await getPeerTitleText({peerId, plainText: true}).catch(() => '');
+      const clean = Array.from(title.normalize().replace(/[\\/:*?"<>|\p{Cc}]/gu, '_').trim()).slice(0, 80).join('').replace(/[. ]+$/, '');
+      titles.set(peerId, clean || '聊天 ' + peerId);
+    }));
+  }
+  return files.map(file => ({...file, folders: [titles.get(file.peerId), settings.telegramByType && transferCategory(file)].filter(Boolean)}));
 }
 
-export function openTransfers(messages?: MyMessage[], doc = document) {
+export async function transferDestination(call: ReturnType<typeof transferCommands>) {
+  const user = rootScope.myId;
+  const {owner} = await call({action: 'identity'});
+  const key = 'guangya.destination.' + owner + '.' + user;
+  const path: DriveItem[] = JSON.parse(localStorage.getItem(key) || 'null');
+  return {path, key};
+}
+
+function transferError(code: string) {
+  if(code === 'Expired') return '请先在云盘管理中登录光鸭云盘';
+  if(code === 'Directory') return '转存目录不可用，请在光鸭云盘的 Telegram 设置中重新选择';
+  if(['Identity', 'AccountChanged'].includes(code)) return '光鸭账号已变化，请重新打开转存窗口';
+  return '转存失败，请重试 · ' + code;
+}
+
+async function enqueue(call: ReturnType<typeof transferCommands>, files: TransferFile[], settings: DriveSettings, path?: DriveItem[]) {
+  const user = rootScope.myId;
+  const fast = offerParallelDownload(user);
+  const [prefs, items] = await Promise.all([fast ? readPreferences(user) : undefined, organize(files, settings)]);
+  return call({action: 'add', organize: true, path, stream: settings.telegramStream, fast, part: prefs?.partSize,
+    files: items, force: !settings.telegramDedup});
+}
+
+export function openTransfers(messages: MyMessage[], doc = document) {
+  const files = messages.map(message => telegramTransfer(message)?.file).filter(file => file?.size);
+  const managers = bindManagersToSession(rootScope.managers);
+  const session = getAccountSession();
+  const settings = driveClient(() => !isSessionLeaving(session)).loadSettings();
+  if(!files.length) return toast('所选消息没有可转存的文件');
+  if(!settings.telegramConfirm) {
+    const call = transferCommands();
+    const pending = window.setTimeout(() => {
+      if(!isSessionLeaving(session)) toast('正在准备转存…');
+    }, 500);
+    void transferDestination(call).then(({path}) => enqueue(call, files, settings, path)).then(result => {
+      if(isSessionLeaving(session)) return;
+      const skipped = result.skipped || 0;
+      const content = doc.createElement('span');
+      const queued = files.length - skipped;
+      content.append(queued ? '已加入转存队列 ' + queued + ' 项' + (skipped ? ' · 跳过 ' + skipped + ' 项' : '') :
+        skipped === 1 ? reasons[result.reasons?.[0]] || '已跳过' : '已跳过 ' + skipped + ' 个重复文件');
+      const view = doc.createElement('button');
+      view.type = 'button';
+      view.className = styles.view;
+      view.textContent = '查看';
+      view.onclick = () => {
+        hideToast();
+        void import('@components/sidebarLeft/tabs/downloadPopup').then(({default: show}) => show(managers));
+      };
+      content.append(view);
+      toast(content);
+    }).catch(error => {
+      if(!isSessionLeaving(session)) toast(transferError(error.message));
+    }).finally(() => clearTimeout(pending));
+    return;
+  }
   const dialog = doc.createElement('dialog');
   dialog.className = styles.dialog;
   doc.body.append(dialog);
-  const files = messages?.map(message => telegramTransfer(message)?.file).filter(file => file?.size);
-  const dispose = render(() => <TransferPanel dialog={dialog} files={files} excluded={messages?.length - files?.length} />, dialog);
+  const dispose = render(() => <TransferPanel dialog={dialog} files={files} excluded={messages.length - files.length} />, dialog);
   dialog.addEventListener('close', () => {
     dispose();
     dialog.remove();
@@ -88,32 +137,17 @@ export function openTransfers(messages?: MyMessage[], doc = document) {
   dialog.showModal();
 }
 
-const phases: Record<string, string> = {
-  download: '从 Telegram 下载', hash: '校验内容', upload: '上传到光鸭', verify: '云盘确认'
-};
-const tabs = ['jobs', 'failed', 'done', 'skipped', 'records'] as const;
-const names = ['进行中', '失败', '已完成', '已跳过', '去重记录'];
-type Tab = typeof tabs[number];
-
-export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: TransferFile[], excluded?: number}) {
+export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: TransferFile[], excluded?: number, picker?: {key: string, save: (path: DriveItem[]) => void}}) {
   let container: HTMLDivElement;
   const session = getAccountSession();
   const client = driveClient(() => !isSessionLeaving(session));
   const call = transferCommands();
-  const [adding, setAdding] = createSignal(!!props.files);
-  const [mode, setMode] = createSignal<Tab>('jobs');
-  const [jobs, setJobs] = createSignal<TransferRow[]>([]);
-  const [recent, setRecent] = createSignal<TransferRow[]>([]);
-  const [records, setRecords] = createSignal<TransferRow[]>([]);
-  const [count, setCount] = createSignal(0);
-  const [selected, setSelected] = createSignal<string[]>([]);
-  const [query, setQuery] = createSignal('');
   const [notice, setNotice] = createSignal('');
   const [error, setError] = createSignal('');
   const [busy, setBusy] = createSignal(false);
-  const user = rootScope.myId;
-  const [fast, setFast] = createSignal(true);
-  const [force, setForce] = createSignal(false);
+  const settings = client.loadSettings();
+  const [stream, setStream] = createSignal(settings.telegramStream);
+  const [force, setForce] = createSignal(!settings.telegramDedup);
   const [checks, setChecks] = createSignal<string[]>();
   const [folders, setFolders] = createSignal<DriveItem[]>([]);
   const [path, setPath] = createSignal<DriveItem[]>([]);
@@ -121,38 +155,9 @@ export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: Transf
   const [more, setMore] = createSignal(false);
   const [creating, setCreating] = createSignal(false);
   const [folderName, setFolderName] = createSignal('');
-  const [limit, setLimit] = createSignal(80);
-  let storageKey: string;
-  let revision = 0;
   const parentId = () => path()[path().length - 1]?.id || '';
-  const destination = () => ['我的云盘', ...path().map(item => item.name)].join(' / ');
   const ready = createMemo(() => (props.files || []).filter((_, i) => checks() && !checks()[i]));
   const skipped = () => (props.files?.length || 0) - ready().length;
-  const groups = createMemo(() => ({
-    jobs: jobs().filter(row => row.status !== 'failed'),
-    failed: jobs().filter(row => row.status === 'failed'),
-    done: recent().filter(row => row.status === 'done'),
-    skipped: recent().filter(row => row.status === 'skipped'),
-    records: records()
-  }));
-  const filtered = createMemo(() => {
-    const key = query().trim().toLowerCase();
-    return groups()[mode()].filter(row => !key ||
-      [row.name, row.peerId, row.destination, row.date && new Date(row.date).toLocaleDateString()].join(' ').toLowerCase().includes(key));
-  });
-  const running = () => groups().jobs.filter(job => job.status === 'running');
-  const paused = () => groups().jobs.filter(job => job.status === 'paused');
-  const speed = (phase: string) => formatBytes(running().reduce((sum, job) => sum + (job.phase === phase ? job.speed || 0 : 0), 0));
-
-  async function refresh() {
-    const request = ++revision;
-    const result = await call({action: 'list', jobsOnly: mode() !== 'records'});
-    if(request !== revision) return;
-    setJobs(result.jobs);
-    setCount(result.count ?? result.records?.length ?? 0);
-    if(result.recent) setRecent(result.recent);
-    if(result.records) setRecords(result.records);
-  }
   async function perform(fn: () => Promise<void>) {
     if(busy()) return;
     setBusy(true);
@@ -160,82 +165,58 @@ export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: Transf
     try {
       await fn();
     } catch(reason) {
-      const code = (reason as Error).message;
-      setError(code === 'Expired' ? '请先在云盘管理中登录光鸭云盘' :
-        ['Identity', 'AccountChanged'].includes(code) ? '光鸭账号已变化，请重新打开转存窗口' : '操作失败，请重试 · ' + code);
+      setError(transferError((reason as Error).message));
     } finally {
       setBusy(false);
     }
   }
   async function browse(next: DriveItem[], index = 0) {
     const result = folderPage(await client.call({op: 'files', parentId: next[next.length - 1]?.id || '', page: index}));
+    const changed = (next[next.length - 1]?.id || '') !== parentId();
     setPath(next);
     setPage(index);
     setMore(result.next);
     setFolders(result.folders);
+    if(changed || !checks()) {
+      setChecks(undefined);
+      await check();
+    }
   }
   async function check() {
-    const result = await call({action: 'check', files: props.files, force: force()});
-    storageKey = 'guangya.destination.' + result.owner + '.' + user;
+    if(props.picker) return;
+    const result = await call({action: 'check', files: props.files, force: force(), parentId: parentId()});
     setChecks(result.reasons || props.files.map(() => ''));
   }
   async function init() {
-    if(!adding()) return refresh();
-    await check();
+    const saved = await transferDestination(call);
+    if(props.picker && saved.key !== props.picker.key) throw new Error('AccountChanged');
+    const initial = saved.path || (props.picker ? [] : (await call({action: 'root'})).path || []);
     try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
-      if(saved.length) {
-        await browse(saved);
-        return;
-      }
-    } catch{
+      await browse(initial);
+    } catch(reason) {
+      if(!initial.length) throw reason;
       setNotice('上次目录不可用，请重新选择。');
+      await browse([]);
     }
-    await browse([]);
   }
   onMount(() => {
     void perform(init);
-    let polling = false;
     const timer = setInterval(() => {
       if(isSessionLeaving(session) || container.ownerDocument.defaultView?.closed) props.dialog?.close();
-      else if(!adding() && !polling && !busy() && !error() && mode() !== 'records') {
-        polling = true;
-        void refresh().catch(e => setError(e.message)).finally(() => polling = false);
-      }
     }, 1200);
     onCleanup(() => clearInterval(timer));
   });
 
-  function switchTab(tab: Tab) {
-    setMode(tab);
-    setLimit(80);
-    setSelected([]);
-    setQuery('');
-    setNotice('');
-    void perform(refresh);
-  }
-
-  function action(type: 'priority' | 'resume' | 'pause' | 'cancel' | 'clear' | 'clearRecent', rows: TransferRow[]) {
-    void perform(async() => {
-      const prompt = type === 'clear' ? '清除 ' + rows.length + ' 条去重记录？可再次转存，不会删除云盘文件。' :
-        type === 'cancel' ? '取消任务并删除本地临时文件？' :
-          type === 'clearRecent' ? '清空完成和跳过历史？去重记录与云盘文件会保留。' : '';
-      if(prompt && !container.ownerDocument.defaultView.confirm(prompt)) return;
-      await call({action: type, ids: rows.map(row => row.id)});
-      setSelected([]);
-      if(type === 'resume' && mode() === 'failed') setMode('jobs');
-      await refresh();
-    });
-  }
   async function submit() {
-    const prefs = await readPreferences(user);
-    const result = await call({action: 'add', fast: fast(), part: prefs.partSize, files: props.files, parentId: parentId(), destination: destination(), force: force()});
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(path().map(({id, name}) => ({id, name}))));
-    } catch{}
-    setNotice('已加入 ' + (props.files.length - result.skipped) + ' 项，跳过 ' + result.skipped + ' 项。关闭窗口后继续传输。');
-    setAdding(false);
-    await refresh();
+    const result = await enqueue(call, props.files, {...settings, telegramStream: stream(), telegramDedup: !force()}, path());
+    props.dialog?.close();
+    toast('已加入 ' + (props.files.length - result.skipped) + ' 项，跳过 ' + result.skipped + ' 项。可在下载中心查看。');
+  }
+  async function saveFolder() {
+    await call({action: 'identity'});
+    const folders = path().map(({id, name}) => ({id, name}));
+    localStorage.setItem(props.picker.key, JSON.stringify(folders));
+    props.picker.save(folders);
   }
   async function mkdir() {
     const name = folderName().trim();
@@ -246,71 +227,15 @@ export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: Transf
     if(folderId) await browse([...path(), {id: folderId, name}]);
     else await browse(path());
   }
-  function status(row: TransferRow) {
-    if(mode() === 'records') return '已记录';
-    if(row.status === 'done') return row.flash ? '秒传完成' : '转存完成';
-    if(row.status === 'skipped') return reasons[row.reason];
-    if(row.status === 'failed') return '失败';
-    if(row.status === 'paused') return '已暂停';
-    if(row.retryAt > Date.now()) return '等待重试 · ' + row.attempt + '/5';
-    if(!row.started && !row.offset && row.phase === 'download') return '排队中';
-    return phases[row.phase];
-  }
-  const detail = (row: TransferRow) => [row.error, row.fast === false ? '普通' : '高速', row.date && new Date(row.date).toLocaleString(), row.destination || '我的云盘',
-    '聊天 ' + row.peerId].filter(Boolean).join(' · ');
-
   return <div ref={container} class={styles.panel}>
-    <header>
-      <strong>{adding() ? '保存到光鸭云盘' : 'Telegram 转存'}</strong>
-      <Show when={!adding()}><small>↓ {speed('download')}/s　↑ {speed('upload')}/s</small></Show>
+    <Show when={!props.picker}><header>
+      <strong>保存到光鸭云盘</strong>
       <Show when={props.dialog}><button aria-label="关闭" onClick={() => props.dialog.close()}><IconTsx icon="close" /></button></Show>
-    </header>
+    </header></Show>
     <Show when={error()}><p role="alert">{error()} <button onClick={() => perform(init)}>重试</button></p></Show>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
     <fieldset disabled={busy()}>
-      <Show when={adding()} fallback={<>
-        <nav class={styles.tabs}>
-          <For each={tabs}>{(tab, i) => <button aria-pressed={mode() === tab} onClick={() => switchTab(tab)}>
-            {names[i()]} {tab === 'records' ? count() : groups()[tab].length}
-          </button>}</For>
-        </nav>
-        <div class={styles.tools}>
-          <input type="search" value={query()} placeholder="文件名、目录或聊天 ID" onInput={e => {setQuery(e.currentTarget.value); setLimit(80);}} />
-          <Show when={mode() === 'jobs'}>
-            <Show when={running().length}><button onClick={() => action('pause', running())}>全部暂停</button></Show>
-            <Show when={paused().length}><button onClick={() => action('resume', paused())}>全部继续</button></Show>
-          </Show>
-          <Show when={mode() === 'failed' && filtered().length}><button onClick={() => action('resume', filtered())}>重试全部</button></Show>
-          <Show when={mode() === 'records'}>
-            <button disabled={!selected().length} onClick={() => action('clear', records().filter(r => selected().includes(r.id)))}>清除选中 ({selected().length})</button>
-            <button disabled={!filtered().length} onClick={() => action('clear', filtered())}>{query() ? '清除筛选结果' : '清除全部'}</button>
-          </Show>
-          <Show when={mode() === 'done' || mode() === 'skipped'}><button onClick={() => action('clearRecent', [])}>清空历史</button></Show>
-          <button aria-label="刷新" title="刷新" onClick={() => perform(refresh)}><IconTsx icon="rotate_right" /></button>
-        </div>
-        <Show when={mode() === 'records'}><small>清除记录后可以再次转存，云盘文件会保留。</small></Show>
-        <section class={styles.rows}>
-          <For each={filtered().slice(0, limit())} fallback={<p>{query() ? '没有匹配的文件' : mode() === 'jobs' ? '暂无进行中的任务。在聊天中多选文件，点击云朵图标即可转存。' : '暂无记录'}</p>}>{row =>
-            <div class={styles.entry}>
-              <Show when={mode() === 'records'}><input type="checkbox" aria-label={row.name} checked={selected().includes(row.id)}
-                onChange={e => setSelected(e.currentTarget.checked ? [...selected(), row.id] : selected().filter(id => id !== row.id))} /></Show>
-              <TransferLine name={row.name} size={row.size} detail={detail(row)} state={status(row)} tone={row.status}
-                position={mode() === 'jobs' ? row.phase === 'download' ? row.offset : row.phase === 'upload' ? row.uploaded : undefined : undefined}
-                speed={row.speed}>
-                <Show when={mode() === 'jobs' || mode() === 'failed'}>
-                  <Show when={row.status === 'running'}>
-                    <button title="优先传输" aria-label="优先传输" onClick={() => action('priority', [row])}>↑</button>
-                  </Show>
-                  <button onClick={() => action(row.status === 'running' ? 'pause' : 'resume', [row])}>{row.status === 'running' ? '暂停' : row.status === 'failed' ? '重试' : '继续'}</button>
-                  <button onClick={() => action('cancel', [row])}>取消</button>
-                </Show>
-                <Show when={mode() === 'records'}><button onClick={() => action('clear', [row])}>清除</button></Show>
-              </TransferLine>
-            </div>
-          }</For>
-          <Show when={filtered().length > limit()}><button onClick={() => setLimit(limit() + 80)}>显示更多</button></Show>
-        </section>
-      </>}>
+      <Show when={!props.picker}>
         <details class={styles.summary}>
           <summary>待转存 {ready().length} 项 · {formatBytes(ready().reduce((n, item) => n + item.size, 0))}
             <Show when={checks() && skipped()}> · 跳过 {skipped()} 项　</Show>
@@ -320,35 +245,38 @@ export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: Transf
           }</For>
         </details>
         <div class={styles.tools}>
-          <strong>下载方式</strong>
-          <button title="按顺序读取分片，降低网络占用" aria-pressed={!fast()} onClick={() => setFast(false)}>普通下载</button>
-          <button title="按 Telegram 下载设置并发读取分片" aria-pressed={fast()} onClick={() => setFast(true)}>高速下载</button>
+          <strong>转存方式</strong>
+          <button aria-pressed={!stream()} onClick={() => setStream(false)}>下载后上传</button>
+          <button aria-pressed={stream()} onClick={() => setStream(true)}>边下边传</button>
         </div>
-        <small>{fast() ? '使用 Telegram 下载设置中的分片大小、并发数与连接上限。' : '逐片下载，减少网络占用。'}两种方式都支持转存续传。</small>
+        <small>{stream() ? '超过 5 MiB 的文件分片上传，跳过秒传，仍需完整临时空间。较小文件按原方式转存。' :
+          '下载完成后校验内容，优先尝试秒传。'}</small>
         <label><input type="checkbox" checked={!force()} onChange={e => {
           setForce(!e.currentTarget.checked);
           setChecks(undefined);
           void perform(check);
         }} />跳过已转存文件</label>
         <Show when={force()}><small>本次允许再次保存，排队中和本次选择内的重复项仍会跳过。</small></Show>
-        <div class={styles.tools}><strong>保存位置</strong>
-          <button onClick={() => setCreating(!creating())}>＋ 新建文件夹</button>
-        </div>
-        <Show when={creating()}><div class={styles.tools}>
-          <input aria-label="文件夹名称" placeholder="输入文件夹名称" value={folderName()} onInput={e => setFolderName(e.currentTarget.value)}
-            onKeyDown={e => {if(e.key === 'Enter') void perform(mkdir);}} />
-          <button onClick={() => perform(mkdir)}>创建并进入</button>
-        </div></Show>
-        <DriveFolders path={path()} root="我的云盘" folders={folders()} busy={busy()} browse={next => perform(() => browse(next))} />
-        <Show when={page() || more()}><div class={styles.tools}>
-          <button disabled={!page()} onClick={() => perform(() => browse(path(), page() - 1))}>上一页</button>
-          <button disabled={!more()} onClick={() => perform(() => browse(path(), page() + 1))}>下一页</button>
-        </div></Show>
-        <footer>
-          <button onClick={() => perform(async() => {await refresh(); setAdding(false);})}>任务和记录</button>
-          <button class={styles.primary} disabled={!!error() || !ready().length} onClick={() => perform(submit)}>开始转存 ({ready().length})</button>
-        </footer>
+        <small>本次目录下将按{[settings.telegramByChat && '聊天名称', settings.telegramByType && '文件类型'].filter(Boolean).join(' / ') || '原目录'}保存，不更改默认位置。</small>
       </Show>
+      <div class={styles.tools}><strong>保存位置</strong>
+        <button onClick={() => setCreating(!creating())}>＋ 新建文件夹</button>
+      </div>
+      <Show when={creating()}><div class={styles.tools}>
+        <input aria-label="文件夹名称" placeholder="输入文件夹名称" value={folderName()} onInput={e => setFolderName(e.currentTarget.value)}
+          onKeyDown={e => {if(e.key === 'Enter') void perform(mkdir);}} />
+        <button onClick={() => perform(mkdir)}>创建并进入</button>
+      </div></Show>
+      <DriveFolders path={path()} root="我的云盘" folders={folders()} busy={busy()} browse={next => perform(() => browse(next))} />
+      <Show when={page() || more()}><div class={styles.tools}>
+        <button disabled={!page()} onClick={() => perform(() => browse(path(), page() - 1))}>上一页</button>
+        <button disabled={!more()} onClick={() => perform(() => browse(path(), page() + 1))}>下一页</button>
+      </div></Show>
+      <footer>
+        <Show when={!props.picker} fallback={<button class={styles.primary} disabled={!!error()} onClick={() => perform(saveFolder)}>使用此目录</button>}>
+          <button class={styles.primary} disabled={!!error() || !ready().length} onClick={() => perform(submit)}>开始转存 ({ready().length})</button>
+        </Show>
+      </footer>
     </fieldset>
   </div>;
 }

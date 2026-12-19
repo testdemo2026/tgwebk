@@ -7,11 +7,16 @@ The launcher requires the Windows .NET Framework 4.x (included in current Window
 TWeb Desktop Data/ : login data, caches, Temp, Logs, CrashDumps and fallback AppData
 Downloads/         : default application downloads (duplicate names are numbered)
 
-Fast downloads can use custom folders in Settings > Download Settings.
+Telegram and Guangya share a download folder per Telegram account.
+Enable the default folder in Download Settings or pick a folder for each batch.
 The desktop app shows full folder paths. Restore default folders keeps your files.
 Reset download options keeps folders and restores the default transfer settings.
-Open Downloads beside Search or from the main menu to view, pause and resume tasks.
-After a restart, resume message downloads from the waiting list. Ordinary downloads
+Open Download Center beside Search to view, pause and resume tasks.
+The badge counts active and queued downloads. Paused and failed tasks stay in the list.
+Use Downloads in the main menu for JSON import and settings.
+A Telegram save to Guangya appears in both Download Center and Guangya Uploads.
+Pausing, resuming or cancelling from either side affects the same transfer.
+After a restart, resume message downloads from the Paused tab. Ordinary downloads
 restart from the beginning. Clearing Telegram cache removes saved fast download parts.
 Use Export chat as JSON in the chat menu for a message list. Keep exports private.
 External cache files remain outside the portable folder and must be cleared manually.

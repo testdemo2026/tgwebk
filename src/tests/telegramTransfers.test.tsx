@@ -1,21 +1,65 @@
 import {expect, it, vi} from 'vitest';
+import {downloadModeKey} from '@lib/files/downloadMode';
 import {stubComponentGlobals} from '@/tests/helpers/browserGlobals';
 import type {MyMessage} from '@appManagers/appMessagesManager';
 
 vi.mock('@lib/files/downloadPreferences', () => ({readPreferences: async() => ({partSize: 1048576, threads: 4, tasks: 2, pool: 8})}));
 vi.mock('@lib/apiManagerProxy', () => import('@/tests/mocks/stubModule'));
 
-it('queues an album, continues reading after closing the dialog and clears only selected records', async() => {
+vi.mock('@components/wrappers/getPeerTitleText', () => ({default: async() => '电影/频道'}));
+
+it.each([false, true])('queues with the account download mode (fast=%s) independently of folder grouping', async fast => {
+  stubComponentGlobals();
+  const {default: rootScope} = await import('@lib/rootScope');
+  const {openTransfers} = await import('@components/telegramTransfers');
+  const {hideToast} = await import('@components/toast');
+  const previous = rootScope.myId;
+  rootScope.myId = 8236;
+  const bridge = vi.fn(async(_key, args) => ({owner: 'drive', skipped: 0, active: false}));
+  vi.stubGlobal('guangya', bridge);
+  const path = [{id: 'root', name: '收藏'}];
+  localStorage.setItem('guangya.destination.drive.8236', JSON.stringify(path));
+  const docs = ['movie.mp4', 'PIC.JPG', 'song.mp3', 'book.pdf', 'pack.7z', 'app.apk', 'test.xyz', 'movie.bin'].map((name, i) => ({
+    _: 'message', peerId: -12, mid: i + 1, pFlags: {}, media: {_: 'messageMediaDocument', document: {
+      _: 'document', id: String(i + 1), size: 10, file_name: name, attributes: [] as never[], mime_type: i === 7 ? 'video/mp4' : ''
+    }}
+  })) as unknown as MyMessage[];
+  try {
+    localStorage.setItem(downloadModeKey(rootScope.myId), fast ? '1' : '0');
+    for(const settings of [{}, {telegramByChat: false}, {telegramByType: false}, {telegramByChat: false, telegramByType: false}]) {
+      bridge.mockClear();
+      localStorage.setItem('guangya.settings.8236', JSON.stringify(settings));
+      openTransfers(docs);
+      await vi.waitFor(() => expect(bridge.mock.calls.some(([, args]) => args.action === 'add')).toBe(true));
+      expect(document.querySelector('dialog')).toBeNull();
+      const args = bridge.mock.calls.find(([, args]) => args.action === 'add')[1];
+      expect(args).toMatchObject({path, organize: true, force: false, stream: false, fast, part: fast ? 1048576 : undefined});
+      expect(args.files.map((f: {folders: string[]}) => f.folders)).toEqual(
+        ['视频', '图片', '音频', '文档', '压缩包', '应用程序', '其他', '视频'].map(category =>
+          [settings.telegramByChat !== false && '电影_频道', settings.telegramByType !== false && category].filter(Boolean)));
+    }
+  } finally {
+    hideToast();
+    localStorage.removeItem(downloadModeKey(rootScope.myId));
+    localStorage.removeItem('guangya.settings.8236');
+    localStorage.removeItem('guangya.destination.drive.8236');
+    rootScope.myId = previous;
+    vi.unstubAllGlobals();
+  }
+});
+
+it('queues an album, continues reading after the confirmation dialog closes', async() => {
   stubComponentGlobals();
   const {default: rootScope} = await import('@lib/rootScope');
   const {openTransfers} = await import('@components/telegramTransfers');
   const previous = rootScope.myId;
   const previousManagers = rootScope.managers;
   rootScope.myId = 8234;
+  localStorage.setItem('guangya.settings.8234', JSON.stringify({telegramConfirm: true}));
   const read = vi.fn(async() => new Uint8Array([1, 2, 3]));
   Object.defineProperty(rootScope, 'managers', {value: {appMessagesManager: {readTelegramTransfer: read}}, configurable: true});
-  const records: {name: string, id: string, size: number, date: number}[] = [];
   let submitted: {name: string, source: string}[];
+  let fast: boolean;
   let received: Uint8Array;
   let release: () => void;
   const gate = new Promise<void>(resolve => release = resolve);
@@ -24,22 +68,18 @@ it('queues an album, continues reading after closing the dialog and clears only 
     if(args.action === 'check') return {skipped: 0};
     if(args.action === 'add') {
       submitted = args.files;
+      fast = args.fast;
       return {active: true, skipped: 0};
     }
     if(args.action === 'plan') return received ? {active: false, jobs: []} :
-      {active: true, jobs: [{...submitted[0], id: '1', phase: 'download', offset: 0}]};
+      {active: true, jobs: [{...submitted[0], fast, id: '1', phase: 'download', offset: 0}]};
     if(args.action === 'step') {
       await gate;
       if(!bytes) return {active: true, read: {...submitted[0], id: '1', offset: 0}};
       received = bytes;
-      submitted.forEach((file, index) => records.push({...file, id: String(index), size: 3, date: Date.now()}));
       return {active: false};
     }
-    if(args.action === 'clear') {
-      for(const id of args.ids) records.splice(records.findIndex(row => row.id === id), 1);
-      return {};
-    }
-    return {records: [...records], jobs: []};
+    return {jobs: []};
   });
   vi.stubGlobal('guangya', bridge);
   vi.stubGlobal('confirm', () => true);
@@ -64,28 +104,28 @@ it('queues an album, continues reading after closing the dialog and clears only 
       _: 'photo', id: '88', sizes: [{_: 'photoSize', type: 's', size: 1}, {_: 'photoSize', type: 'y', size: 3}]
     }}};
     openTransfers([doc, photo, {...doc, pFlags: {noforwards: true}}] as unknown as MyMessage[]);
+    expect(Array.from(document.querySelectorAll('dialog button[aria-pressed=true]')).some(b => b.textContent === '下载后上传')).toBe(true);
+    await click('边下边传');
     await click('Films');
     await click('开始转存');
-    await click('关闭');
+    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
     expect(document.querySelector('dialog')).toBeNull();
     release();
     await vi.waitFor(() => expect(received).toEqual(new Uint8Array([1, 2, 3])));
     expect(submitted.map(f => f.source)).toEqual(['document:555', 'photo:88:y']);
-    expect(bridge.mock.calls.find(([, args]) => args.action === 'add')[1].parentId).toBe('dir');
-    expect(read).toHaveBeenCalledWith(-12, 22, 'document:555', 3, 0, 524288, 8);
-    openTransfers();
-    await click('去重记录 2');
-    await click('清除');
-    await vi.waitFor(() => expect(records.map(row => row.id)).toEqual(['1']));
-    await click('关闭');
+    expect(bridge.mock.calls.find(([, args]) => args.action === 'add')[1].path[0].id).toBe('dir');
+    expect(bridge.mock.calls.find(([, args]) => args.action === 'add')[1].stream).toBe(true);
+    expect(fast).toBe(false);
+    expect(read).toHaveBeenCalledWith(-12, 22, 'document:555', 3, 0, 524288, undefined);
   } finally {
+    localStorage.removeItem('guangya.settings.8234');
     rootScope.myId = previous;
     Object.defineProperty(rootScope, 'managers', {value: previousManagers, configurable: true});
     vi.unstubAllGlobals();
   }
 });
 
-it.each([false, true])('keeps ordered cursors across scheduler turns (fast=%s)', async(fast) => {
+it.each([[false, false], [true, false], [false, true], [true, true]])('keeps ordered cursors across scheduler turns (fast=%s, stream=%s)', async(fast, stream) => {
   stubComponentGlobals();
   const {default: rootScope} = await import('@lib/rootScope');
   const {startTransfers} = await import('@lib/files/transferRunner');
@@ -93,7 +133,10 @@ it.each([false, true])('keeps ordered cursors across scheduler turns (fast=%s)',
   const previousManagers = rootScope.managers;
   rootScope.myId = 8235;
   const part = 524288;
-  const job = {id: 'test', peerId: -12, mid: 22, source: 'document:123', size: part * 20, offset: 0, phase: 'download', part, fast};
+  const job = {id: 'test', peerId: -12, mid: 22, source: 'document:123', size: part * 20, offset: 0, phase: 'download', part, fast, stream};
+  let prefixAt: number;
+  let release: () => void;
+  const gate = new Promise<void>(resolve => release = resolve);
   const requested: number[] = [];
   const received: number[] = [];
   let boundary: number;
@@ -106,21 +149,34 @@ it.each([false, true])('keeps ordered cursors across scheduler turns (fast=%s)',
   vi.stubGlobal('guangya', async(_key: string, args: {action: string}, bytes?: Uint8Array) => {
     if(args.action === 'plan') {
       finished = job.offset === job.size;
-      return {active: !finished, jobs: finished ? [] : [{...job}]};
+      const jobs = finished ? [] : [{...job}];
+      if(stream && job.offset === 10 * part && !prefixAt) {
+        return {active: true, jobs: [{...job, phase: 'upload', prefix: true, uploaded: 0}, ...jobs]};
+      }
+      return {active: !finished, jobs};
     }
+    if(args.action === 'prefix') {
+      prefixAt = received.length;
+      await gate;
+      return {active: true};
+    }
+    if(args.action === 'list') return {jobs: [] as never[]};
     received.push(bytes[0]);
+    if(received.length === 11) release();
     if(received.length === 8) boundary = requested.length;
     job.offset += part;
     return {active: true, read: job.offset < job.size && {...job}};
   });
   try {
-    startTransfers(true);
+    startTransfers();
     await vi.waitFor(() => expect(finished).toBe(true));
     const sequence = Array.from({length: 20}, (_, i) => i);
     expect(requested).toEqual(sequence);
     expect(received).toEqual(sequence);
     expect(boundary).toBe(fast ? 11 : 8);
+    expect(prefixAt).toBe(stream ? 10 : undefined);
   } finally {
+    release();
     rootScope.myId = previous;
     Object.defineProperty(rootScope, 'managers', {value: previousManagers, configurable: true});
     vi.unstubAllGlobals();

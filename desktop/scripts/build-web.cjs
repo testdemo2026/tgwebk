@@ -17,6 +17,12 @@ run(['exec', '--', 'vite', 'build', '--config', path.join(root, 'desktop/vite.co
 // Merge it into the desktop payload without overwriting freshly built entry points.
 if(!existsSync(path.join(output, 'index.html'))) throw new Error('Vite did not produce index.html');
 mkdirSync(output, {recursive: true});
-cpSync(path.join(root, 'public'), output, {recursive: true, force: false, errorOnExist: false, filter: (source) => !source.endsWith('.map')});
+const publicDir = path.join(root, 'public');
+cpSync(publicDir, output, {
+  recursive: true, force: false, errorOnExist: false,
+  // Skip the upstream site's hashed bundles. Vite just emitted the desktop versions.
+  filter: source => !source.endsWith('.map') &&
+    !(path.dirname(source) === publicDir && /-[\w-]{8}\.(js|css)$/.test(source))
+});
 const checked = spawnSync(process.execPath, [path.join(root, 'scripts/check-bundle-mangling.mjs'), output], {cwd: root, stdio: 'inherit'});
 if(checked.status !== 0) process.exit(checked.status || 1);

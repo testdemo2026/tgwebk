@@ -28,6 +28,21 @@ function folderVariant(item?: DriveItem) {
   }
 }
 
+export function TransferFileIcon(props: {item: DriveItem}) {
+  const icon = driveIcon(props.item);
+  if(icon !== 'videocamera') {
+    return <FileIcon item={props.item} icon={icon === 'document' ? undefined : icon} />;
+  }
+  return (
+    <svg class={driveStyles.transferVideo} viewBox="0 0 32 36" fill="currentColor" aria-hidden="true">
+      <path d="M5 0h17l10 10v21a5 5 0 0 1-5 5H5a5 5 0 0 1-5-5V5a5 5 0 0 1 5-5Z" />
+      <path d="M22 0v7a3 3 0 0 0 3 3h7Z" fill="#fff" opacity=".36" />
+      <path d="M5 12v16m22-16v16" stroke="#fff" opacity=".62" stroke-width="3" stroke-dasharray="3 2" />
+      <path d="M12 15.5q0-1.8 1.6-.9l8 4.6q1.5.9 0 1.8l-8 4.6q-1.6.9-1.6-.9Z" fill="#fff" />
+    </svg>
+  );
+}
+
 export default function FileIcon(props: {item?: DriveItem, icon?: Icon, vault?: boolean}) {
   if(props.vault || (!props.icon && props.item?.folder)) {
     const variant = () => props.vault ? 'vault' : folderVariant(props.item);

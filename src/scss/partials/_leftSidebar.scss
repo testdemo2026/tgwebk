@@ -246,7 +246,7 @@
     &.force-hide-search {
       .main-search-sidebar-header {
         .input-search,
-        .sidebar-downloads,
+        .sidebar-downloads-wrap,
         .sidebar-emoji-status,
         .sidebar-lock-button {
           display: none;
@@ -428,19 +428,29 @@
       }
     }
 
-    .sidebar-downloads {
+    .sidebar-downloads-wrap {
       flex: 0 0 auto;
       position: relative;
+      margin-inline-end: .5rem;
 
+      // The circular button clips its ripple. The counter sits above that clip.
       .badge {
+        --size: 1.0625rem;
+        --padding: .25rem;
         position: absolute;
-        inset-inline-end: -.125rem;
-        top: -.125rem;
-        pointer-events: none;
+        inset-inline-end: -.375rem;
+        top: -.25rem;
         z-index: 1;
+        pointer-events: none;
+        color: #fff;
+        font-size: .6875rem;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        direction: ltr;
+        box-shadow: 0 0 0 2px var(--surface-color);
       }
 
-      &.is-downloading {
+      .sidebar-downloads.is-downloading {
         color: var(--primary-color);
 
         &::after {
@@ -448,7 +458,7 @@
           position: absolute;
           inset: .125rem;
           border-radius: 50%;
-          background: conic-gradient(currentColor var(--download-angle), transparent 0);
+          background: conic-gradient(currentColor var(--download-angle), var(--light-primary-color) 0);
           mask: radial-gradient(closest-side, transparent calc(100% - 2px), black calc(100% - 1px));
           pointer-events: none;
         }

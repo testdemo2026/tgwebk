@@ -1,11 +1,32 @@
+const {transferFolders} = require('./transferFolders.cjs');
 const {DatabaseSync} = require('node:sqlite');
 const {createHash, randomUUID} = require('node:crypto');
 const {mkdirSync, createReadStream} = require('node:fs');
 const {open, rm, stat} = require('node:fs/promises');
 const {join} = require('node:path');
-const {upload, partSize} = require('./upload.cjs');
+const {upload, partSize, abortMultipart} = require('./upload.cjs');
 
 const chunk = 512 * 1024;
+// Before automatic grouping, the destination itself was the root.
+const recordRoot = `COALESCE(json_extract(data,'$.rootId'),json_extract(data,'$.parentId'),'')`;
+
+// Only immutable, synced parts can go ahead. Keep the last part for the
+// regular hash / duplicate check, since uploading it also commits the object.
+function canStream(job) {
+  return job.stream && !job.deferred && job.phase === 'download' &&
+    job.uploaded + partSize <= job.offset && job.uploaded + partSize < job.size;
+}
+
+async function readPart(path, offset, length) {
+  const data = Buffer.alloc(length);
+  const handle = await open(path, 'r');
+  try {
+    if((await handle.read(data, 0, length, offset)).bytesRead !== length) throw new Error('Cache');
+    return data;
+  } finally {
+    await handle.close();
+  }
+}
 
 async function fingerprint(path, size) {
   const block = size <= 0x8000000 ? 262144 : size <= 0x10000000 ? 524288 : size <= 0x20000000 ? 1048576 : 2097152;
@@ -22,7 +43,7 @@ async function fingerprint(path, size) {
   return {gcid: gcid.digest('hex').toUpperCase(), hash: sha.digest('hex')};
 }
 
-// Serialize changes to each file independently, including pause/cancel during a PUT.
+// A prefix PUT and a tail append can overlap. Controls and finalization take both locks.
 // Paths, OSS capabilities and the raw upload state never cross IPC.
 function createTransfers(directory, safeStorage, activity = () => {}) {
   mkdirSync(directory, {recursive: true});
@@ -34,17 +55,28 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
       id TEXT PRIMARY KEY, scope TEXT, file TEXT, data TEXT, status TEXT, checkpoint BLOB,
       UNIQUE(scope, file)
     );
-    CREATE TABLE IF NOT EXISTS records (
-      id TEXT PRIMARY KEY, scope TEXT, file TEXT, hash TEXT, data TEXT
+    DROP TABLE IF EXISTS recent;
+    CREATE TABLE IF NOT EXISTS saved_files (
+      scope TEXT, root TEXT, hash TEXT, file TEXT, fileId TEXT, parents TEXT,
+      PRIMARY KEY(scope, root, hash)
     );
-    CREATE INDEX IF NOT EXISTS by_file ON records(scope, file);
-    CREATE INDEX IF NOT EXISTS by_hash ON records(scope, hash);
-    CREATE TABLE IF NOT EXISTS recent (scope TEXT, data TEXT);
-    CREATE INDEX IF NOT EXISTS recent_scope ON recent(scope);
+    CREATE INDEX IF NOT EXISTS saved_source ON saved_files(scope, root, file);
     CREATE TABLE IF NOT EXISTS fingerprints (
       scope TEXT, file TEXT, hash TEXT, gcid TEXT, PRIMARY KEY(scope, file)
     );
   `);
+  // Keep only remote identifiers needed to check live folder membership.
+  if(db.prepare('SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'records\'').get()) {
+    db.exec(`
+      BEGIN IMMEDIATE;
+      INSERT OR REPLACE INTO saved_files
+        SELECT scope, ${recordRoot}, hash, file, json_extract(data,'$.fileId'),
+          COALESCE(json_extract(data,'$.parents'),json_array(json_extract(data,'$.parentId')))
+        FROM records ORDER BY rowid;
+      DROP TABLE records;
+      COMMIT;
+    `);
+  }
   const statements = new Map();
   function query(sql) {
     if(!statements.has(sql)) statements.set(sql, db.prepare(sql));
@@ -54,7 +86,6 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
     if(buffer) return JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(buffer))).result);
   }
   const filePath = id => join(directory, id + '.part');
-  const history = (scope, file, hash) => query('SELECT 1 FROM records WHERE scope=? AND (file=? OR hash=?)').get(scope, file, hash || '');
   const save = job => query('UPDATE jobs SET data=?, status=? WHERE id=?').run(JSON.stringify(job), job.status, job.id);
   const active = scope => !!query('SELECT 1 FROM jobs WHERE scope=? AND status=\'running\'').get(scope);
   const pending = scope => query('SELECT * FROM jobs WHERE scope=? AND status=\'running\' ORDER BY rowid LIMIT 1').get(scope);
@@ -71,24 +102,22 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
 
   const locks = new Map();
   const rates = new Map();
-  function sample(job, position) {
+  function sample(job, position, key = job.id) {
     const now = Date.now();
-    let rate = rates.get(job.id);
+    let rate = rates.get(key);
     if(!rate || rate.phase !== job.phase) {
       rate = {phase: job.phase, position, at: now, speed: 0};
-      rates.set(job.id, rate);
+      rates.set(key, rate);
     } else if(now - rate.at >= 400) {
       rate.speed = Math.max(0, Math.round((position - rate.position) * 1000 / (now - rate.at)));
       rate.position = position;
       rate.at = now;
     }
   }
-  function log(scope, entry) {
-    query('INSERT INTO recent VALUES(?,?)').run(scope, JSON.stringify({...entry, date: Date.now()}));
-    query('DELETE FROM recent WHERE scope=? AND rowid <= (SELECT rowid FROM recent WHERE scope=? ORDER BY rowid DESC LIMIT 1 OFFSET 500)').run(scope, scope);
-  }
   async function run(key, owner, args, ...rest) {
-    const ids = args.id ? [args.id] : Array.isArray(args.ids) ? args.ids : [];
+    const files = args.id ? [args.id] : Array.isArray(args.ids) ? args.ids : [];
+    const ids = files.flatMap(id => args.action === 'prefix' ? ['put:' + id] :
+      args.action === 'step' && args.downloading ? [id] : [id, 'put:' + id]);
     const wait = ids.map(id => locks.get(id)).filter(Boolean);
     const promise = Promise.all(wait).then(() => execute(key, owner, args, ...rest));
     const settled = promise.catch(() => {});
@@ -105,37 +134,70 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
     const {action, ids, parentId = '', force = false} = args;
     if(args.owner && args.owner !== owner) fail('AccountChanged');
     const result = {owner};
+    const folders = transferFolders(api, fail);
+    async function saved(job) {
+      if(job.force) return false;
+      const rootId = job.rootId ?? job.parentId;
+      const matches = query(`SELECT fileId, parents FROM saved_files WHERE scope=? AND root=? AND (file=? OR hash=?)`)
+      .all(scope, rootId, job.file, job.hash || '');
+      for(const {fileId, parents} of matches) {
+        if(fileId !== job.checkedFile && await folders.contains(rootId, {fileId, parents: JSON.parse(parents).filter(Boolean)})) return true;
+      }
+      job.checkedFile = matches[0]?.fileId;
+      return false;
+    }
+    if(action === 'identity') return result;
+    if(action === 'root') return {...result, path: await folders.root(args.path)};
     if(action === 'add' || action === 'check') {
       if(!Array.isArray(args.files) || args.files.length > 5000 || typeof parentId !== 'string') fail('Invalid');
+      const root = args.organize ? await folders.root(args.path) : [];
+      const rootId = root.at(-1)?.id || parentId;
       const seen = new Set();
       const fast = args.fast !== false;
       const part = fast && [262144, chunk, 1048576].includes(args.part) ? args.part : chunk;
       const reasons = [];
-      const destination = typeof args.destination === 'string' ? args.destination.slice(0, 1024) : '';
-      let skipped = 0;
-      transaction(() => {
-        for(const {peerId, mid, name, size, source} of args.files) {
-          if(!Number.isSafeInteger(peerId) || !Number.isSafeInteger(mid) || !Number.isSafeInteger(size) ||
-            size <= 0 || size > partSize * 10000 || typeof name !== 'string' || !name || name.length > 1024 ||
-            typeof source !== 'string' || !/^(document|photo):-?\d+(:[\w-]+)?$/.test(source)) fail('Invalid');
-          const file = source + '/' + size;
-          const known = query('SELECT hash FROM fingerprints WHERE scope=? AND file=?').get(scope, file);
-          const reason = seen.has(file) ? 'batch' : query('SELECT 1 FROM jobs WHERE scope=? AND file=?').get(scope, file) ?
-            'queued' : !force && history(scope, file, known?.hash) ? 'saved' : '';
-          reasons.push(reason);
-          if(reason) {
-            if(action === 'add') log(scope, {id: randomUUID(), source, name, peerId, mid, size, destination, status: 'skipped', reason});
-            skipped++;
-            continue;
-          }
+      const destination = args.organize ? ['我的云盘', ...root.map(item => item.name)].join(' / ') :
+        typeof args.destination === 'string' ? args.destination.slice(0, 1024) : '';
+      const pendingJobs = [];
+      for(const {peerId, mid, name, size, source, folders: names = []} of args.files) {
+        if(!Number.isSafeInteger(peerId) || !Number.isSafeInteger(mid) || !Number.isSafeInteger(size) ||
+          size <= 0 || size > partSize * 10000 || typeof name !== 'string' || !name || name.length > 1024 ||
+          !Array.isArray(names) || names.length > 2 ||
+          typeof source !== 'string' || !/^(document|photo):-?\d+(:[\w-]+)?$/.test(source)) fail('Invalid');
+        const file = source + '/' + size;
+        const queueKey = rootId ? JSON.stringify([rootId, file]) : file;
+        const known = query('SELECT hash FROM fingerprints WHERE scope=? AND file=?').get(scope, file);
+        // Older queued jobs stored the unqualified source in the unique column.
+        const queued = query(`SELECT 1 FROM jobs WHERE scope=? AND file IN (?,?) AND ${recordRoot}=?`).get(scope, queueKey, file, rootId);
+        const reason = seen.has(file) ? 'batch' : queued ?
+          'queued' : await saved({force, file, rootId, hash: known?.hash}) ? 'saved' : '';
+        const stream = args.stream === true && size > partSize;
+        const job = {id: randomUUID(), file, source, peerId, mid, name, size, rootId, parentId: rootId, destination, force, fast, part, stream,
+          parents: args.organize ? root.map(item => item.id) : [rootId].filter(Boolean),
+          status: 'running', offset: 0, uploaded: 0, phase: 'download'};
+        if(!reason) {
           seen.add(file);
-          if(action === 'check') continue;
-          const job = {id: randomUUID(), file, source, peerId, mid, name, size, parentId, destination, force, fast, part,
-            status: 'running', offset: 0, uploaded: 0, phase: 'download'};
-          query('INSERT INTO jobs VALUES(?,?,?,?,?,NULL)').run(job.id, scope, file, JSON.stringify(job), job.status);
+          if(action === 'add' && args.organize) {
+            for(const folder of names) {
+              job.parentId = await folders.child(job.parentId, folder);
+              job.parents.push(job.parentId);
+              job.destination += ' / ' + folder;
+            }
+          }
+        }
+        pendingJobs.push({job, reason, queueKey});
+      }
+      // No network awaits in SQLite transactions. A concurrent click can
+      // have queued the same source while we were resolving its folders.
+      transaction(() => {
+        for(let {job, reason, queueKey} of pendingJobs) {
+          if(action === 'add') {
+            if(!reason && !query('INSERT OR IGNORE INTO jobs VALUES(?,?,?,?,?,NULL)').run(job.id, scope, queueKey, JSON.stringify(job), job.status).changes) reason = 'queued';
+          }
+          reasons.push(reason);
         }
       });
-      result.skipped = skipped;
+      result.skipped = reasons.filter(Boolean).length;
       result.reasons = reasons;
     } else if(action === 'plan') {
       // Send only cursors and identifiers, never file bytes or encrypted checkpoints.
@@ -145,8 +207,11 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
       // A priority change or retry must not assign an upload already in
       // progress to another Telegram document with the same contents.
       const reserved = new Map();
-      const uploads = query(`SELECT id, checkpoint IS NOT NULL AS started, json_extract(data,'$.hash') AS hash
-        FROM jobs WHERE scope=? AND status='running' AND json_extract(data,'$.phase') IN ('upload','verify')`);
+      // Multiple sources can already have prefix checkpoints when their hashes
+      // turn out to match. Only the one selected to finish owns the hash.
+      const uploads = query(`SELECT id, checkpoint IS NOT NULL AS started, json_array(${recordRoot},json_extract(data,'$.hash')) AS hash
+        FROM jobs WHERE scope=? AND status='running' AND json_extract(data,'$.phase') IN ('upload','verify')
+        AND (NOT COALESCE(json_extract(data,'$.stream'),0) OR json_extract(data,'$.finalizing'))`);
       for(const row of uploads.iterate(scope)) {
         if(row.started || locks.has(row.id)) reserved.set(row.hash, row.id);
       }
@@ -156,43 +221,70 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
       for(const row of rows) {
         const job = JSON.parse(row.data);
         if(job.retryAt > Date.now()) continue;
+        if(canStream(job) && slots.upload && !locks.has('put:' + job.id)) {
+          slots.upload--;
+          result.jobs.push({...job, phase: 'upload', prefix: true});
+        }
+        if(job.phase === 'hash' && locks.has('put:' + job.id)) continue;
         const lane = job.phase === 'download' || job.phase === 'hash' ? job.phase : 'upload';
         if(!slots[lane]) continue;
-        if(lane === 'upload' && !job.force && (hashes.has(job.hash) || reserved.has(job.hash) && reserved.get(job.hash) !== job.id)) continue;
-        if(lane === 'upload') hashes.add(job.hash);
+        if(lane === 'upload') {
+          const hash = JSON.stringify([job.rootId ?? job.parentId, job.hash]);
+          if(!job.force && (hashes.has(hash) || reserved.has(hash) && reserved.get(hash) !== job.id)) continue;
+          hashes.add(hash);
+        }
         slots[lane]--;
         result.jobs.push(job);
       }
-    } else if(action === 'clearRecent') {
-      query('DELETE FROM recent WHERE scope=?').run(scope);
     } else if(action === 'list') {
       result.jobs = query('SELECT data FROM jobs WHERE scope=? ORDER BY COALESCE(json_extract(data,\'$.priority\'),0) DESC,rowid').all(scope).map(row => {
         const job = JSON.parse(row.data);
         const rate = rates.get(job.id);
+        const sending = rates.get('put:' + job.id);
+        if(job.phase === 'download' && sending && Date.now() - sending.at < 12000) job.uploadSpeed = sending.speed;
         job.started = !!rate || locks.has(job.id);
         if(rate?.phase === job.phase && Date.now() - rate.at < 12000) job.speed = rate.speed;
         return job;
       });
-      result.recent = query('SELECT data FROM recent WHERE scope=? ORDER BY rowid DESC').all(scope).map(row => JSON.parse(row.data));
-      result.count = query('SELECT COUNT(*) AS n FROM records WHERE scope=?').get(scope).n;
-      if(!args.jobsOnly) result.records = query('SELECT data FROM records WHERE scope=? ORDER BY rowid DESC').all(scope).map(row => JSON.parse(row.data));
-    } else if(action === 'clear') {
-      if(!Array.isArray(ids)) fail('Invalid');
-      transaction(() => {
-        const remove = query('DELETE FROM records WHERE scope=? AND id=?');
-        for(const id of ids) remove.run(scope, id);
-      });
+    } else if(action === 'prefix') {
+      const row = query('SELECT * FROM jobs WHERE scope=? AND id=? AND status=\'running\'').get(scope, args.id);
+      if(row) {
+        const job = JSON.parse(row.data);
+        if(canStream(job) && job.uploaded === args.uploaded) {
+          const offset = job.uploaded;
+          const key = 'put:' + job.id;
+          try {
+            const state = await readState(row.checkpoint);
+            const data = await readPart(filePath(job.id), offset, partSize);
+            sample(job, offset, key);
+            await upload(api, state, {...job, offset}, data, request, fail, async value => {
+              const encrypted = await safeStorage.encryptStringAsync(JSON.stringify(value));
+              // The download cursor may have advanced while OSS was responding.
+              query('UPDATE jobs SET checkpoint=?, data=json_set(data,\'$.uploaded\',?) WHERE id=?')
+              .run(encrypted, value.received, job.id);
+              sample(job, value.received, key);
+            }, undefined, true);
+          } catch(error) {
+            if(error.reason === 'Expired' || error.reason === 'AccountChanged') throw error;
+            // Leave the last confirmed checkpoint for the normal upload retry path.
+            query('UPDATE jobs SET data=json_set(data,\'$.deferred\',1) WHERE id=?').run(job.id);
+            rates.delete(key);
+          }
+        }
+      }
     } else if(['pause', 'resume', 'cancel', 'priority'].includes(action)) {
       if(!Array.isArray(ids)) fail('Invalid');
       for(const id of ids) {
-        const row = query('SELECT data FROM jobs WHERE scope=? AND id=?').get(scope, id);
+        const row = query('SELECT data, checkpoint FROM jobs WHERE scope=? AND id=?').get(scope, id);
         if(!row) continue;
         const job = JSON.parse(row.data);
         rates.delete(job.id);
+        rates.delete('put:' + job.id);
         if(action === 'priority') {
           job.priority = Date.now();
           save(job);
         } else if(action === 'cancel') {
+          if(job.stream) await readState(row.checkpoint).then(state => abortMultipart(request, state)).catch(() => {});
           await rm(filePath(job.id), {force: true});
           query('DELETE FROM jobs WHERE id=?').run(job.id);
         } else {
@@ -207,13 +299,20 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
       const row = args.id ? query('SELECT * FROM jobs WHERE scope=? AND id=? AND status=\'running\'').get(scope, args.id) : pending(scope);
       if(row && (!args.id || args.id === row.id)) {
         const job = JSON.parse(row.data);
+        if(args.downloading && job.phase !== 'download') return {...result, active: active(scope)};
         const path = filePath(job.id);
+        const saveDownload = () => {
+          if(job.stream) {
+            const current = JSON.parse(query('SELECT data FROM jobs WHERE id=?').get(job.id).data);
+            job.uploaded = current.uploaded;
+            job.deferred = current.deferred;
+          }
+          save(job);
+        };
         job.retryAt = 0;
         const skip = async() => {
-          transaction(() => {
-            log(scope, {...job, status: 'skipped', reason: 'content'});
-            query('DELETE FROM jobs WHERE id=?').run(job.id);
-          });
+          if(job.stream) await readState(row.checkpoint).then(state => abortMultipart(request, state)).catch(() => {});
+          query('DELETE FROM jobs WHERE id=?').run(job.id);
           result.duplicate = true;
           rates.delete(job.id);
           await rm(path, {force: true}).catch(() => {});
@@ -223,7 +322,7 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
           if(job.offset && ((await stat(path).catch(() => null))?.size ?? 0) < job.offset) {
             job.offset = 0;
             job.phase = 'download';
-            save(job);
+            saveDownload();
           }
           if(job.offset < job.size) {
             sample(job, job.offset);
@@ -242,42 +341,40 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
               sample(job, job.offset);
               job.attempt = 0;
               if(job.offset === job.size) job.phase = 'hash';
-              save(job);
+              saveDownload();
             }
             if(job.offset < job.size) result.read = {...job, limit: job.part || chunk};
           } else if(!job.hash || job.phase === 'hash') {
+            rates.delete('put:' + job.id);
             const digest = await fingerprint(path, job.size);
             if(job.hash && job.hash !== digest.hash) fail('Changed');
             Object.assign(job, digest);
             query('INSERT OR REPLACE INTO fingerprints VALUES(?,?,?,?)').run(scope, job.file, job.hash, job.gcid);
-            if(!job.force && history(scope, job.file, job.hash)) {
+            if(await saved(job)) {
               await skip();
             } else {
               job.phase = 'upload';
               save(job);
             }
-          } else if(!job.force && job.phase !== 'verify' && history(scope, job.file, job.hash)) {
+          } else if(job.phase !== 'verify' && await saved(job)) {
             await skip();
           } else {
+            if(job.stream && !job.finalizing) {
+              job.finalizing = true;
+              save(job);
+            }
             sample(job, job.uploaded);
             const state = await readState(row.checkpoint);
             const offset = state?.received || 0;
-            const data = Buffer.alloc(state?.verifying ? 0 : Math.min(partSize, job.size - offset));
-            const handle = await open(path, 'r');
-            try {
-              if((await handle.read(data, 0, data.length, offset)).bytesRead !== data.length) throw new Error('Cache');
-            } finally {
-              await handle.close();
-            }
+            const data = await readPart(path, offset, state?.verifying ? 0 : Math.min(partSize, job.size - offset));
             let fileId;
             const next = await upload(api, state, {...job, offset}, data, request, fail, async value => {
               const encrypted = await safeStorage.encryptStringAsync(JSON.stringify(value));
               job.uploaded = value.received;
               sample(job, job.uploaded);
-              job.flash = !value.uploadId && (job.size >= 1048576 || !value.token.creds);
               if(value.verifying) job.phase = 'verify';
               query('UPDATE jobs SET checkpoint=?, data=? WHERE id=?').run(encrypted, JSON.stringify(job), job.id);
-            }, id => fileId = id);
+            }, id => fileId = id, job.stream);
             job.attempt = 0;
             job.error = undefined;
             if(next) {
@@ -287,10 +384,10 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
               if(!fileId) throw new Error('Pending');
               rates.delete(job.id);
               transaction(() => {
-                log(scope, {...job, status: 'done', fileId});
-                query('DELETE FROM records WHERE scope=? AND hash=?').run(scope, job.hash);
-                query('INSERT INTO records VALUES(?,?,?,?,?)').run(job.id, scope, job.file, job.hash,
-                  JSON.stringify({...job, status: 'done', fileId, date: Date.now()}));
+                result.completed = job.name;
+                result.finished = {id: job.id, peerId: job.peerId, mid: job.mid, name: job.name, size: job.size, fast: job.fast};
+                query('INSERT OR REPLACE INTO saved_files VALUES(?,?,?,?,?,?)').run(scope, job.rootId ?? job.parentId,
+                  job.hash, job.file, fileId, JSON.stringify(job.parents || [job.parentId]));
                 query('DELETE FROM jobs WHERE id=?').run(job.id);
               });
               await rm(path, {force: true}).catch(() => {});
@@ -320,7 +417,8 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
             result.delay = 1000 * 2 ** job.attempt;
             job.retryAt = Date.now() + result.delay;
           }
-          save(job);
+          if(job.phase === 'download') saveDownload();
+          else save(job);
         }
       }
     } else fail('Invalid');

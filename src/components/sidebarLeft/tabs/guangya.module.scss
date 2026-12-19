@@ -1427,6 +1427,7 @@
   padding-block: 12px;
 
   button {
+    position: relative;
     display: grid;
     place-items: center;
     width: 48px;
@@ -2459,6 +2460,167 @@
   }
 }
 
+.transferBadge {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  min-width: 17px;
+  padding-inline: 4px;
+  border-radius: 10px;
+  background: var(--primary-color);
+  color: var(--white);
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 600;
+}
+
+.transferTag {
+  display: inline-block;
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--light-primary-color);
+  color: var(--primary-color);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+
+  &[data-fast=false] {
+    background: var(--light-filled-secondary-text-color);
+    color: var(--secondary-text-color);
+  }
+}
+
+.transferSummary {
+  display: flex;
+  align-items: center;
+  min-height: 42px;
+  padding-inline: 14px;
+  border-radius: 8px;
+  background: var(--light-primary-color);
+  color: var(--primary-text-color);
+  font-size: var(--font-size-14);
+  font-weight: 600;
+}
+
+.transferSpeed {
+  font-size: var(--font-size-18);
+  font-variant-numeric: tabular-nums;
+}
+
+.localRows {
+  container: transfer-list / inline-size;
+  margin-inline: -10px;
+}
+
+.transferRow, .transferHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(136px, 15%) minmax(192px, 22%);
+  align-items: center;
+  column-gap: 12px;
+  padding: 10px 12px;
+  color: var(--secondary-text-color);
+  font-size: var(--font-size-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.transferHeader {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-color);
+  padding-block: 20px 12px;
+  font-size: var(--font-size-13);
+}
+
+.transferRow {
+  min-height: 56px;
+  border-radius: 12px;
+
+  &:hover, &:focus-within {
+    background: var(--wash);
+    .rowControls { opacity: 1; pointer-events: auto; }
+  }
+}
+
+.transferFile {
+  --size: 36px;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  min-width: 0;
+  bdi {
+    color: var(--primary-text-color);
+    font-size: var(--font-size-14);
+    font-weight: 400;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tile {
+    background-image: linear-gradient(155deg, #ffffff29, transparent 80%);
+    &::after { background: #ffffff52; }
+    :global(.tgico) { transform: translateY(4px); }
+  }
+  .transferTag { flex: none; font-size: 11px; }
+}
+
+.transferVideo {
+  flex: none;
+  width: 32px;
+  height: 36px;
+  color: #7b87e8;
+}
+
+.rowControls {
+  display: flex;
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--primary-text-color);
+  .square { font-size: 20px; }
+
+  @media (hover: hover) and (pointer: fine) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.transferSize { white-space: nowrap; }
+
+.transferState {
+  > span { display: flex; align-items: center; flex-wrap: wrap; column-gap: 10px; }
+  &[data-status="3"] { color: var(--danger-color); }
+  progress {
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 3px;
+    margin-top: 6px;
+    border: 0;
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--light-filled-secondary-text-color);
+  }
+  progress::-webkit-progress-bar { background: transparent; }
+  progress::-webkit-progress-value { background: var(--primary-color); border-radius: 3px; }
+  progress::-moz-progress-bar { background: var(--primary-color); }
+}
+
+@container transfer-list (max-width: 640px) {
+  .transferHeader { display: none; }
+  .transferRow { grid-template-columns: auto 1fr; row-gap: 6px; }
+  .transferFile { grid-column: 1 / -1; }
+  .transferState > span { justify-content: flex-end; }
+}
+
+@container transfer-list (max-width: 380px) {
+  .transferFile { gap: 5px; }
+  .rowControls .square { width: 30px; }
+  .transferRow { grid-template-columns: minmax(0, 1fr); }
+  .transferState > span { justify-content: flex-start; }
+}
+
 .transferRows {
   position: relative;
   overflow: auto;
@@ -3243,12 +3405,11 @@
 
 .settingsRowDesc {
   display: block;
-  max-inline-size: 400px;
+  min-inline-size: 0;
   font-size: var(--font-size-14);
   color: var(--secondary-text-color);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .settingsDropdown {
@@ -3269,7 +3430,7 @@
   }
 }
 
-.proxySection {
+.cloudSettingsSection {
   --line: var(--border-color);
 
   .settingsRow {
@@ -3407,10 +3568,6 @@
 
   .settingsRow {
     flex-wrap: wrap;
-  }
-
-  .settingsRowDesc {
-    max-inline-size: 220px;
   }
 }
 

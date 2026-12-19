@@ -123,9 +123,9 @@ export function correctExtension(name: string, bytes: Uint8Array) {
   return name.replace(/\.[^.]+$/, '') + '.' + ext;
 }
 
-export async function sameFile(directory: FileSystemDirectoryHandle, name: string, size: number) {
+export async function sameFile(directory: FileSystemDirectoryHandle, name: string, size: number, path?: string) {
   if(!size) return false;
-  if(!directory) return desktopDownloads?.exists(name, size);
+  if(!directory) return desktopDownloads?.exists(name, size, path);
   const stem = (s: string) => s.replace(/\.[^.]*$/, '').toLowerCase();
   const base = stem(name);
   for await (const handle of directory.values()) {
@@ -142,7 +142,7 @@ export function saveParallel(
   start: (options: DownloadMediaOptions) => DownloadBlob,
   signal?: AbortSignal,
   header?: () => Promise<Uint8Array>,
-  saved?: (name: string, url?: string) => void,
+  saved?: (name: string, url?: string) => void | Promise<void>,
   started?: () => void
 ) {
   return queue.run(prefs.tasks, async() => {
@@ -162,7 +162,7 @@ export function saveParallel(
     };
     if(!cache) {
       const actual = await writeNewFile(destination, fileName, download);
-      saved?.(actual);
+      await saved?.(actual);
       return;
     }
 
@@ -179,10 +179,15 @@ export function saveParallel(
         check();
         await file.stream().pipeTo(await output.createWritable(), {signal});
       });
-      saved?.(actual);
+      await saved?.(actual);
     } else {
       const url = URL.createObjectURL(file);
-      saved?.(fileName, url);
+      try {
+        await saved?.(fileName, url);
+      } catch(error) {
+        URL.revokeObjectURL(url);
+        throw error;
+      }
       createDownloadAnchor(url, fileName, () => URL.revokeObjectURL(url));
     }
   }, prefs.delay, signal);

@@ -23,6 +23,8 @@ async function check() {
   const puts = [];
   const request = async(url, options) => {
     const path = new URL(url).pathname;
+    if(path.endsWith('/get_file_detail')) return Response.json({data: {fileId: 'saved'}});
+    if(path.endsWith('/get_file_list')) return Response.json({data: {list: [{fileId: 'saved'}]}});
     if(path.endsWith('/user/me')) return Response.json({sub: 'drive-user'});
     if(path.endsWith('/get_res_center_token')) return Response.json({data: {
       taskId: 'job1', creds: {accessKeyID: 'fixture', secretAccessKey: 'private-test-secret', sessionToken: 'fixture'},
@@ -99,10 +101,10 @@ async function check() {
     const value = await win.webContents.executeJavaScript('window.guangya(\'' + key + '\', {op:\'telegramTransfer\',action:\'step\'})');
     assert.equal(value.active, false);
     assert.deepEqual(puts, [2]);
-    const {jobs, records} = await call('list');
+    const {jobs} = await call('list');
     assert.equal(jobs.length, 0);
-    assert.equal(records[0].fileId, 'saved');
-    assert.ok(!existsSync(join(directory, records[0].id + '.part')));
+    assert.equal(value.finished.name, file.name);
+    assert.ok(!existsSync(join(directory, value.finished.id + '.part')));
     assert.equal((await call('add', {files: [file]})).skipped, 1);
     assert.equal((await call('check', {files: [file], force: true})).skipped, 0);
     assert.deepEqual((await call('check', {files: [{...file, source: 'document:457'}]})).reasons, ['saved']);
@@ -110,17 +112,14 @@ async function check() {
     await download((await call('step')).read);
     assert.equal((await call('list')).jobs.length, 0);
     assert.deepEqual(puts, [2]);
-    await call('clear', {ids: [records[0].id]});
-    assert.equal((await call('list')).records.length, 0);
-    assert.equal((await call('add', {files: [file]})).skipped, 0);
+    assert.equal((await call('add', {files: [file], force: true})).skipped, 0);
     await download((await call('step')).read);
     await call('step');
     await call('step');
     assert.deepEqual(puts, [2, 1, 2]);
-    assert.equal((await call('list')).records.length, 1);
     const other = await bridge(randomUUID(), {op: 'telegramTransfer', action: 'list'});
-    assert.deepEqual(other.records, []);
-    const mismatch = await bridge(key, {op: 'telegramTransfer', action: 'clear', owner: 'different', ids: [records[0].id]});
+    assert.deepEqual(other.jobs, []);
+    const mismatch = await bridge(key, {op: 'telegramTransfer', action: 'cancel', owner: 'different', ids: [value.finished.id]});
     assert.equal(mismatch.error, 'AccountChanged');
     const failed = {...file, source: 'document:789'};
     await call('add', {files: [failed]});
@@ -139,11 +138,7 @@ async function check() {
     await call('step', {id: first.id, offset: 0}, input.subarray(0, first.part));
     assert.equal((await call('list')).jobs.find(job => job.id === first.id).offset, first.part);
     await call('cancel', {ids: [first.id, second.id]});
-    const history = await call('list');
-    assert.ok(history.recent.find(item => item.reason === 'content'));
-    await call('clearRecent');
-    assert.equal((await call('list')).recent.length, 0);
-    assert.equal((await call('list')).records.length, 1);
+    assert.deepEqual((await call('list')).jobs, []);
   }
   db.close();
   win.destroy();

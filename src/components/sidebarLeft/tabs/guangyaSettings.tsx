@@ -1,4 +1,6 @@
-import {createSignal, For, Show} from 'solid-js';
+import {createSignal, For, onMount, Show} from 'solid-js';
+import {TransferPanel, transferDestination} from '@components/telegramTransfers';
+import {transferCommands} from '@lib/files/transferRunner';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import RadioFieldTsx from '@components/radioFieldTsx';
 import Row from '@components/rowTsx';
@@ -8,9 +10,11 @@ import RippleElement from '@components/rippleElement';
 import {WebkDropdown} from '@components/sidebarLeft/tabs/guangyaTraffic';
 import driveStyles from '@components/sidebarLeft/tabs/guangya.module.scss';
 import {I18n, i18n, type LangPackKey} from '@lib/langPack';
-import {driveClient, type DriveProxyMode, type DriveProxyProtocol, type DriveSettings} from '@lib/files/guangya';
+import {driveClient} from '@lib/files/guangya';
+import {driveSettingsFor, type DriveProxyMode, type DriveProxyProtocol, type DriveSettings, type TransferPreferences} from '@lib/files/driveSettings';
+import rootScope from '@lib/rootScope';
 
-export type DriveSettingsTab = 'general' | 'transfer';
+export type DriveSettingsTab = 'general' | 'transfer' | 'telegram';
 
 const TASK_COUNT_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10].map((count) => ({
   value: String(count),
@@ -43,6 +47,37 @@ function ToggleRow(props: {
   );
 }
 
+export function DriveTransferSettings() {
+  const {loadSettings, saveSettings} = driveSettingsFor(rootScope.myId);
+  const [settings, setSettings] = createSignal<TransferPreferences>(loadSettings());
+
+  function update(patch: Partial<TransferPreferences>) {
+    setSettings(saveSettings(patch));
+  }
+
+  return (
+    <Section name="Drive.TransferPreferences" caption="Drive.TelegramHint" class={driveStyles.cloudSettingsSection}>
+      <Row class={driveStyles.settingsControlRow}>
+        <Row.Title>{i18n('Drive.TelegramMode')}</Row.Title>
+        <Row.RightContent>
+          <WebkDropdown
+            class={driveStyles.settingsDropdownWide}
+            ariaLabel={I18n.format('Drive.TelegramMode', true)}
+            value={settings().telegramStream ? 'stream' : 'normal'}
+            options={[
+              {value: 'normal', label: i18n('Drive.TelegramNormal')},
+              {value: 'stream', label: i18n('Drive.TelegramStream')}
+            ]}
+            onChange={value => update({telegramStream: value === 'stream'})}
+          />
+        </Row.RightContent>
+      </Row>
+      <ToggleRow title="Drive.TelegramConfirm" checked={settings().telegramConfirm} onChange={telegramConfirm => update({telegramConfirm})} />
+      <ToggleRow title="Drive.TelegramNotify" checked={settings().telegramNotify} onChange={telegramNotify => update({telegramNotify})} />
+    </Section>
+  );
+}
+
 export function DriveProxySettings() {
   const client = driveClient(() => true);
   const [settings, setSettings] = createSignal(client.loadSettings());
@@ -69,7 +104,7 @@ export function DriveProxySettings() {
     try {
       const config = {...client.loadSettings(), ...patch};
       if(client.persistent) await client.call({op: 'setTransferConfig', config});
-      const saved = client.saveSettings(config);
+      const saved = client.saveSettings(patch);
       if(draft() === patch) {
         setSettings(saved);
         setDraft(undefined);
@@ -92,7 +127,7 @@ export function DriveProxySettings() {
         'Drive.SettingsProxyHintDirect';
 
   return (
-    <Section name="Drive.SettingsProxyGroup" caption={proxyHintKey()} class={driveStyles.proxySection}>
+    <Section name="Drive.SettingsProxyGroup" caption={proxyHintKey()} class={driveStyles.cloudSettingsSection}>
       <Row class={driveStyles.settingsControlRow}>
         <Row.Title>{i18n('Drive.SettingsProxyMode')}</Row.Title>
         <Row.RightContent>
@@ -176,12 +211,43 @@ export function DriveProxySettings() {
   );
 }
 
+function TelegramDirectory() {
+  const [destination, setDestination] = createSignal<Awaited<ReturnType<typeof transferDestination>>>();
+  const [editing, setEditing] = createSignal(false);
+  const [error, setError] = createSignal(false);
+  const load = () => {
+    setError(false);
+    void transferDestination(transferCommands()).then(setDestination).catch(() => setError(true));
+  };
+  onMount(load);
+  const label = () => destination() ? ['我的云盘', ...(destination().path?.map(item => item.name) || ['Telegram'])].join(' / ') :
+    error() ? '目录读取失败' : '…';
+  return <>
+    <Row class={driveStyles.settingsControlRow}>
+      <Row.Title>{i18n('Drive.TelegramFolder')}</Row.Title>
+      <Row.Subtitle><span class={driveStyles.settingsRowDesc} title={label()}>{label()}</span></Row.Subtitle>
+      <Row.RightContent>
+        <RippleElement component="button" type="button" class={driveStyles.viewSelectBtn}
+          disabled={!destination() && !error()} onClick={() => error() ? load() : setEditing(!editing())}>
+          {error() ? '重试' : editing() ? i18n('Cancel') : i18n('Drive.SettingsChange')}
+        </RippleElement>
+      </Row.RightContent>
+    </Row>
+    <Show when={editing()}>
+      <TransferPanel picker={{key: destination().key, save: path => {
+        setDestination({...destination(), path});
+        setEditing(false);
+      }}} />
+    </Show>
+  </>;
+}
+
 export function DriveSettingsView(props: {
   settings: DriveSettings,
   defaultDownloadDir?: string,
-  canChooseDownloadDir: boolean,
+  desktop: boolean,
   onUpdate: (patch: Partial<DriveSettings>) => void,
-  onChooseDownloadDir: () => void
+  onChooseDownloadDir?: () => void
 }) {
   const [tab, setTab] = createSignal<DriveSettingsTab>('general');
 
@@ -212,6 +278,13 @@ export function DriveSettingsView(props: {
           </svg>
           <span>{i18n('Drive.SettingsTransfer')}</span>
         </RippleElement>
+        <Show when={props.desktop}>
+          <RippleElement component="button" type="button" role="tab" aria-selected={tab() === 'telegram'}
+            classList={{[driveStyles.activeTab]: tab() === 'telegram'}} onClick={() => setTab('telegram')}>
+            <IconTsx icon="send2" />
+            <span>{i18n('Drive.TelegramSettings')}</span>
+          </RippleElement>
+        </Show>
       </aside>
       <div class={`${driveStyles.transferBody} ${driveStyles.settingsBody}`} role="tabpanel">
         <div class={driveStyles.settingsInner}>
@@ -230,6 +303,17 @@ export function DriveSettingsView(props: {
               />
             </Section>
           </Show>
+          <Show when={tab() === 'telegram'}>
+            <h2 class={driveStyles.settingsHeading}>{i18n('Drive.TelegramSettings')}</h2>
+            <Section name="Drive.TelegramLocation" caption="Drive.TelegramScope" class={driveStyles.settingsSection}>
+              <TelegramDirectory />
+              <ToggleRow title="Drive.TelegramDedup" checked={props.settings.telegramDedup} onChange={telegramDedup => props.onUpdate({telegramDedup})} />
+            </Section>
+            <Section name="Drive.TelegramOrganize" class={driveStyles.settingsSection}>
+              <ToggleRow title="Drive.TelegramByChat" checked={props.settings.telegramByChat} onChange={telegramByChat => props.onUpdate({telegramByChat})} />
+              <ToggleRow title="Drive.TelegramByType" checked={props.settings.telegramByType} onChange={telegramByType => props.onUpdate({telegramByType})} />
+            </Section>
+          </Show>
           <Show when={tab() === 'transfer'}>
             <h2 class={driveStyles.settingsHeading}>{i18n('Drive.SettingsTransfer')}</h2>
             <Section name="Drive.SettingsDownloadGroup" class={driveStyles.settingsSection}>
@@ -243,7 +327,7 @@ export function DriveSettingsView(props: {
                     component="button"
                     type="button"
                     class={driveStyles.viewSelectBtn}
-                    disabled={!props.canChooseDownloadDir}
+                    disabled={!props.onChooseDownloadDir}
                     onClick={props.onChooseDownloadDir}>
                     <span>{i18n('Drive.SettingsChange')}</span>
                   </RippleElement>

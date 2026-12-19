@@ -5,6 +5,12 @@
 tgwebk is a desktop client based on [Telegram Web K](https://github.com/morethanwords/tweb) and Webogram.
 
 
+### Windows portable edition
+
+Download the ZIP and its SHA-256 file from [Releases](https://github.com/testdemo2026/tgwebk/releases/latest). Verify the ZIP with `Get-FileHash`, extract the entire folder and run `tgwebk.exe`. Exit the app before upgrading. Keep your `TWeb Desktop Data` and `Downloads` folders private.
+
+See the [desktop changelog](desktop/CHANGELOG.md) for transfer and download updates.
+
 ### Developing
 Install dependencies with:
 ```lang=bash

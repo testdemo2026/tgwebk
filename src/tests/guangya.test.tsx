@@ -955,6 +955,45 @@ it('keeps row checkboxes present and selectable when navigating from tasks to se
   }
 });
 
+it('keeps only the destination, deduplication and filing rules in the drive Telegram tab', async() => {
+  const {default: rootScope} = await import('@lib/rootScope');
+  const previous = rootScope.myId;
+  rootScope.myId = 9236;
+  const bridge = vi.fn(async(_key, args) => {
+    if(args.op === 'status') return {signedIn: true};
+    if(args.op === 'profile') return {name: 'test-account'};
+    if(args.op === 'files') return {items: args.parentId ? [] : [{id: 'dir', name: 'Films', folder: true}]};
+    if(args.op === 'telegramTransfer') return {owner: 'test-drive'};
+    return {};
+  });
+  const {container, dispose, click} = drivePanel(bridge);
+  try {
+    await vi.waitFor(() => expect(container.querySelector('button[title="test-account"]')).toBeTruthy());
+    container.querySelector<HTMLButtonElement>('button[title="test-account"]').click();
+    await click('Drive.AccountSettings');
+    await click('Drive.TelegramSettings');
+    await vi.waitFor(() => expect(container.textContent).toContain('我的云盘 / Telegram'));
+    const toggles = container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    expect(Array.from(toggles, input => input.checked)).toEqual([true, true, true]);
+    expect(container.querySelector('[aria-label="Drive.TelegramMode"]')).toBeNull();
+    expect(container.textContent).not.toMatch(/Drive\.Telegram(Confirm|Notify|Hint)/);
+    toggles[1].click();
+    expect(JSON.parse(localStorage.getItem('guangya.settings.9236')).telegramByChat).toBe(false);
+    container.querySelector<HTMLButtonElement>('[role="tabpanel"] button:not([aria-haspopup])').click();
+    await click('Films');
+    await vi.waitFor(() => expect(container.querySelector('fieldset:disabled')).toBeNull());
+    await click('使用此目录');
+    await vi.waitFor(() => expect(container.textContent).toContain('我的云盘 / Films'));
+    expect(JSON.parse(localStorage.getItem('guangya.destination.test-drive.9236'))).toEqual([{id: 'dir', name: 'Films'}]);
+    expect(bridge.mock.calls.some(([, args]) => args.action === 'add')).toBe(false);
+  } finally {
+    dispose();
+    rootScope.myId = previous;
+    localStorage.removeItem('guangya.settings.9236');
+    localStorage.removeItem('guangya.destination.test-drive.9236');
+  }
+});
+
 it('renders user avatar, simplified account dropdown with VIP/capacity/settings/logout, and general/transfer settings', async() => {
   localStorage.removeItem('guangya.settings.web');
   const bridge = vi.fn(async(_key: string, args: {op: string, config?: Record<string, unknown>}) => {
@@ -970,7 +1009,6 @@ it('renders user avatar, simplified account dropdown with VIP/capacity/settings/
         expiry: Math.floor(Date.UTC(2029, 7, 10, 12, 0, 0) / 1000)
       };
     }
-    if(args.op === 'chooseDownloadDir') return {dir: 'D:\\downloads\\guangya'};
     return {};
   });
   const {container, dispose, click} = drivePanel(bridge);
@@ -1045,6 +1083,50 @@ it('renders user avatar, simplified account dropdown with VIP/capacity/settings/
   } finally {
     localStorage.removeItem('guangya.settings.web');
     dispose();
+  }
+});
+
+it('edits existing transfer preferences in Cloud Storage without signing in or overwriting drive settings', async() => {
+  const {default: CloudDrives} = await import('@components/sidebarLeft/tabs/cloudDrives');
+  const {SuperTabProvider} = await import('@components/solidJsTabs/superTabProvider');
+  const {default: rootScope} = await import('@lib/rootScope');
+  const {driveClient} = await import('@lib/files/guangya');
+  const previous = rootScope.myId;
+  rootScope.myId = 9237;
+  const key = 'guangya.settings.9237';
+  const original = {telegramStream: true, telegramConfirm: true, telegramNotify: false, telegramDedup: false, proxyMode: 'system'};
+  localStorage.setItem(key, JSON.stringify(original));
+  const client = driveClient(() => true);
+  const container = document.body.appendChild(document.createElement('div'));
+  const dispose = render(() => <Provider><SuperTabProvider self={undefined}><CloudDrives /></SuperTabProvider></Provider>, container);
+  try {
+    expect(container.textContent).toContain('Drive.TransferPreferences');
+    expect(container.textContent).not.toContain('Drive.TelegramDedup');
+    const mode = container.querySelector<HTMLButtonElement>('[aria-label="Drive.TelegramMode"]');
+    expect(mode.textContent).toContain('Drive.TelegramStream');
+    const switches = container.querySelectorAll<HTMLInputElement>('input[type=checkbox]');
+    expect(Array.from(switches, input => input.checked)).toEqual([true, false]);
+    expect(JSON.parse(localStorage.getItem(key))).toEqual(original);
+    client.saveSettings({telegramByType: false});
+    mode.click();
+    const options = Array.from(container.querySelectorAll<HTMLButtonElement>('[role=option]'));
+    options.find(option => option.textContent.includes('Drive.TelegramNormal')).click();
+    switches[0].click();
+    switches[1].click();
+    expect(mode.textContent).toContain('Drive.TelegramNormal');
+    expect(client.loadSettings()).toMatchObject({
+      telegramStream: false, telegramConfirm: false, telegramNotify: true,
+      telegramDedup: false, telegramByType: false, proxyMode: 'system'
+    });
+    expect(container.querySelector<HTMLButtonElement>('button.btn-primary').disabled).toBe(true);
+    rootScope.myId = 9238;
+    expect(driveClient(() => true).loadSettings()).toMatchObject({
+      telegramDedup: true, telegramByType: true, telegramStream: false, telegramConfirm: false, telegramNotify: true
+    });
+  } finally {
+    dispose();
+    rootScope.myId = previous;
+    localStorage.removeItem(key);
   }
 });
 
@@ -1201,5 +1283,118 @@ it('renders recycle bin with clear tool, 4 sortable columns, and inline restore/
     expect(entry.querySelector('button[title="Drive.DeleteForever"]')).toBeTruthy();
   } finally {
     dispose();
+  }
+});
+
+it('shows just one empty summary instead of a speed on empty upload and download lists', async() => {
+  const bridge = vi.fn(async(_key: string, {op}: {op: string}) => op === 'status' ? {signedIn: true} : {items: []});
+  const {container, dispose, click} = drivePanel(bridge);
+  try {
+    await click('Drive.Transfers');
+    for(const [tab, label] of [['Drive.TransferUpload', 'Drive.NoUpload'], ['Drive.DownloadFile', 'Drive.NoDownload']]) {
+      await click(tab);
+      await vi.waitFor(() => expect(container.textContent.split(label)).toHaveLength(2));
+      expect(container.textContent).not.toContain('/s');
+      expect(container.textContent).not.toContain('Drive.Status');
+    }
+  } finally {
+    dispose();
+  }
+});
+
+it('counts active downloads outside the transfer view and opens their progress from the rail', async() => {
+  const {default: rootScope} = await import('@lib/rootScope');
+  const previous = rootScope.myId;
+  rootScope.myId = 8453;
+  const rows = [
+    {name: 'running.zip', status: 1, size: 10240, position: 1024, speed: 1024},
+    {name: 'paused.zip', status: 0, size: 10240, speed: 2048},
+    {name: 'done.zip', status: 2, size: 10240}
+  ];
+  const bridge = vi.fn(async(_key: string, {op}: {op: string}) => {
+    if(op === 'status') return {signedIn: true};
+    return {items: op === 'downloads' ? rows : []};
+  });
+  const {container, dispose} = drivePanel(bridge);
+  try {
+    const rail = () => container.querySelector<HTMLButtonElement>('button[aria-label="Drive.Transfers"]');
+    await vi.waitFor(() => expect(rail()?.textContent).toContain('1'));
+    rail().click();
+    await vi.waitFor(() => expect(container.textContent).toContain('running.zip'));
+    expect(container.textContent).toContain('Downloads.Remaining');
+    expect(container.textContent).not.toContain('tg->光鸭');
+    expect(container.textContent).not.toContain('done.zip');
+    expect(container.querySelector<HTMLProgressElement>('progress[aria-label="running.zip"]').value).toBe(1024);
+  } finally {
+    dispose();
+    rootScope.myId = previous;
+  }
+});
+
+it('links Telegram downloads and drive uploads through pause, resume, failure, retry and cancellation', async() => {
+  const {default: rootScope} = await import('@lib/rootScope');
+  const {restoreTransfers} = await import('@lib/files/transferRunner');
+  const {downloads, cancelDownloads} = await import('@lib/files/activeDownloads');
+  const previous = rootScope.myId;
+  rootScope.myId = 8452;
+  const job = {id: 'linked', name: 'linked.zip', size: 20, offset: 15, uploaded: 7, phase: 'download', status: 'running', stream: true};
+  const commands: string[] = [];
+  const bridge = vi.fn(async(_key: string, args: {op: string, action?: string, ids?: string[]}) => {
+    if(args.op === 'status') return {signedIn: true};
+    if(args.op !== 'telegramTransfer') return {items: []};
+    if(args.action === 'list') return {owner: 'drive', jobs: job.status === 'cancelled' ? [] : [{...job}]};
+    expect(args.ids).toEqual([job.id]);
+    commands.push(args.action);
+    job.status = args.action === 'cancel' ? 'cancelled' : args.action === 'pause' ? 'paused' : 'running';
+    return {owner: 'drive'};
+  });
+  const {container, dispose, click} = drivePanel(bridge);
+  const task = () => downloads(rootScope.myId)[0];
+  try {
+    await restoreTransfers();
+    await vi.waitFor(() => expect(container.querySelectorAll('button[aria-pressed]')).toHaveLength(4));
+    container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')[1].click();
+    await click('Drive.TransferUpload');
+    const badge = () => container.querySelectorAll('button[aria-pressed]')[1].textContent;
+    expect(badge()).toContain('1');
+    expect(container.textContent).toContain('tg->光鸭');
+    expect(container.textContent).toContain('Drive.Status');
+    expect(container.textContent).toContain('linked.zip');
+    const file = container.querySelector('bdi[title^="linked.zip"]');
+    expect(file.getAttribute('title')).toContain('边下边传');
+    expect(file.parentElement.textContent).not.toContain('边下边传');
+    expect(file.nextElementSibling.textContent).toBe('tg->光鸭');
+    expect(file.parentElement.querySelector('button[aria-label="Pause"]')).toBeTruthy();
+    expect(file.parentElement.querySelector('button[aria-label="Cancel"]')).toBeTruthy();
+    expect(container.querySelector<HTMLProgressElement>('progress[aria-label="linked.zip"]').value).toBe(7);
+    expect(task().progress().done).toBe(15);
+    const pause = file.parentElement.querySelector<HTMLButtonElement>('button[aria-label="Pause"]');
+    pause.focus();
+    job.uploaded = 10;
+    await restoreTransfers();
+    expect(container.querySelector<HTMLProgressElement>('progress[aria-label="linked.zip"]').value).toBe(10);
+    expect(document.activeElement).toBe(pause);
+    task().pause();
+    await vi.waitFor(() => expect(container.textContent).toContain('已暂停'));
+    expect(badge()).not.toContain('1');
+    await click('Continue');
+    await vi.waitFor(() => expect(task().phase()).toBe('active'));
+    job.status = 'failed';
+    await restoreTransfers();
+    expect(task().phase()).toBe('failed');
+    await click('Drive.RetryTask');
+    await vi.waitFor(() => expect(task().phase()).toBe('active'));
+    await click('Pause');
+    await vi.waitFor(() => expect(task().phase()).toBe('paused'));
+    task().control('resume');
+    await vi.waitFor(() => expect(container.textContent).toContain('上传中'));
+    cancelDownloads(rootScope.myId, [task()]);
+    await vi.waitFor(() => expect(container.textContent).not.toContain('linked.zip'));
+    expect(task()).toBeUndefined();
+    expect(commands).toEqual(['pause', 'resume', 'resume', 'pause', 'resume', 'cancel']);
+  } finally {
+    dispose();
+    rootScope.myId = previous;
+    vi.unstubAllGlobals();
   }
 });

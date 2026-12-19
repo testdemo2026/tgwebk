@@ -23,10 +23,10 @@ export async function bootstrapIm(): Promise<void> {
   if(bootstrapped) return;
   bootstrapped = true;
   if('guangya' in window) {
-    void import('@components/telegramTransfers').then(({startTransfers}) => {
-      rootScope.addEventListener('account_switched', () => startTransfers());
-      rootScope.addEventListener('user_auth', () => startTransfers());
-      startTransfers();
+    void import('@components/telegramTransfers').then(({restoreTransfers}) => {
+      rootScope.addEventListener('account_switched', () => restoreTransfers());
+      rootScope.addEventListener('user_auth', () => restoreTransfers());
+      restoreTransfers();
     });
   }
 

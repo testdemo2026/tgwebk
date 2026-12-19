@@ -1,25 +1,32 @@
+import {batch} from 'solid-js';
+import {finishLinkedDownload, syncLinkedDownloads, type TransferControl} from '@lib/files/activeDownloads';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
-import {desktopKey, driveClient} from '@lib/files/guangya';
+import {desktopKey, driveClient, type DriveItem} from '@lib/files/guangya';
 import {readPreferences} from '@lib/files/downloadPreferences';
 import {parallelism} from '@appManagers/utils/download/parallelDownload';
 import rootScope from '@lib/rootScope';
 import type {TransferFile} from '@appManagers/utils/messages/telegramTransfer';
 
 export type TransferRow = TransferFile & {
+  stream?: boolean, prefix?: boolean, deferred?: boolean, uploadSpeed?: number,
   fast?: boolean, part?: number, started?: boolean, priority?: number, retryAt?: number, attempt?: number, speed?: number, destination?: string,
-  reason?: string, flash?: boolean, fileId?: string, id: string, status: string, phase: string, offset: number, uploaded: number, date?: number, error?: string
+  id: string, status: string, phase: string, offset: number, uploaded: number, error?: string
 };
 type Command = {
-  fast?: boolean, part?: number, destination?: string, uploads?: number, action: 'priority' | 'clearRecent' | 'plan' | 'check' | 'add' | 'list' | 'step' | 'clear' | 'pause' | 'resume' | 'cancel',
-  jobsOnly?: boolean, files?: TransferFile[], force?: boolean, parentId?: string, ids?: string[], id?: string, offset?: number, failed?: boolean
+  organize?: boolean, path?: DriveItem[],
+  stream?: boolean, downloading?: boolean, uploaded?: number,
+  fast?: boolean, part?: number, destination?: string, uploads?: number, action: 'identity' | 'root' | 'prefix' | 'priority' | 'plan' | 'check' | 'add' | 'list' | 'step' | 'pause' | 'resume' | 'cancel',
+  files?: TransferFile[], force?: boolean, parentId?: string, ids?: string[], id?: string, offset?: number, failed?: boolean
 };
 type Result = {
-  reasons?: string[], recent?: TransferRow[], next?: TransferRow, count?: number, owner?: string, jobs?: TransferRow[], records?: TransferRow[], read?: TransferRow, active: boolean, skipped?: number,
+  path?: DriveItem[], completed?: string, finished?: Parameters<typeof finishLinkedDownload>[1],
+  reasons?: string[], next?: TransferRow, owner?: string, jobs?: TransferRow[], read?: TransferRow, active: boolean, skipped?: number,
   delay?: number, error?: string, duplicate?: boolean
 };
 type Invoke = (key: string, args: Command & {op: string, owner?: string}, bytes?: Uint8Array) => Promise<Result>;
 const running = new WeakSet<object>();
+const uploadPart = 5 * 1024 * 1024;
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 export function transferCommands() {
@@ -31,7 +38,6 @@ export function transferCommands() {
   return async(command: Command, bytes?: Uint8Array) => {
     for(;;) {
       if(!user || user !== rootScope.myId || isSessionLeaving(session)) throw new Error('Expired');
-      if(command.action === 'add' || command.action === 'resume') localStorage.setItem('guangya.pending.' + key, '1');
       const result = await invoke(key, {...command, owner, op: 'telegramTransfer'}, bytes);
       if(user !== rootScope.myId || isSessionLeaving(session)) throw new Error('Expired');
       if(result.error === 'Busy') {
@@ -40,20 +46,70 @@ export function transferCommands() {
       }
       if(result.error) throw new Error(result.error);
       owner = result.owner;
-      if(result.active && command.action !== 'step' && command.action !== 'plan') startTransfers(true);
+      if(command.action === 'add') void restoreTransfers();
+      if(result.active && (command.action === 'add' || command.action === 'resume')) startTransfers();
       return result;
     }
   };
 }
 
+let revision = 0;
+
+// Both lists use the same job ID and owner-bound command channel. The
+// scheduler alone reads Telegram bytes and owns the two progress cursors.
+export async function restoreTransfers(call = transferCommands(), wake = true) {
+  const session = getAccountSession();
+  const user = rootScope.myId;
+  if(!user || !('guangya' in window)) return;
+  const request = ++revision;
+  const client = driveClient(() => !isSessionLeaving(session));
+  try {
+    const {jobs, active} = await call({action: 'list'});
+    if(active && wake) startTransfers();
+    if(request !== revision || isSessionLeaving(session) || !jobs) return;
+    const pending = new Map<Parameters<TransferControl>[0], Set<string>>();
+    const control = (id: string, action: Parameters<TransferControl>[0]) => {
+      if(!pending.has(action)) {
+        const ids = new Set<string>();
+        pending.set(action, ids);
+        queueMicrotask(async() => {
+          pending.delete(action);
+          try {
+            await call({action, ids: [...ids]});
+          } catch{
+            const {toast} = await import('@components/toast');
+            if(!isSessionLeaving(session)) toast('操作失败，请检查光鸭登录状态');
+          }
+          if(!isSessionLeaving(session)) void restoreTransfers();
+        });
+      }
+      pending.get(action).add(id);
+    };
+    batch(() => {
+      syncLinkedDownloads(user, jobs, control);
+      client.setLinkedUploads(jobs.map<DriveItem>(job => ({
+        fromTelegram: true, id: job.id, name: job.name, size: job.size, position: job.uploaded,
+        status: job.status === 'paused' ? 0 : job.status === 'failed' ? 3 : 1,
+        speed: job.status !== 'running' ? 0 : job.phase === 'upload' ? job.speed : job.uploadSpeed,
+        checking: job.phase === 'hash' || job.phase === 'verify',
+        detail: [job.error, job.phase === 'download' && (job.stream && !job.deferred ? '边下边传' : '等待下载'), job.destination].filter(Boolean).join(' · '),
+        canControl: true, control: action => control(job.id, action)
+      })));
+    });
+  } catch(error) {
+    if(request === revision && !isSessionLeaving(session) && ['Expired', 'AccountChanged'].includes((error as Error).message)) {
+      syncLinkedDownloads(user, [], () => {});
+      client.setLinkedUploads([]);
+    }
+  }
+}
+
 // The current Telegram session supplies bytes. SQLite owns the cursor, so a
 // renderer restart or an interrupted account switch can safely replay a read.
-export function startTransfers(wake = false) {
+export function startTransfers() {
   const session = getAccountSession();
   if(!rootScope.myId || running.has(session)) return;
-  const marker = 'guangya.pending.' + desktopKey(rootScope.myId);
-  if(wake) localStorage.setItem(marker, '1');
-  if(!localStorage.getItem(marker)) return;
+  const user = rootScope.myId;
   const managers = bindManagersToSession(rootScope.managers);
   const call = transferCommands();
   running.add(session);
@@ -71,8 +127,8 @@ export function startTransfers(wake = false) {
     const part = job.part || 524288;
     const fast = job.fast !== false;
     depth = fast ? Math.min(depth, parallelism(job.size, prefs.threads)) : 1;
-    const reads = prefetched.get(job.id) || new Map<number, Promise<Uint8Array>>();
-    prefetched.delete(job.id);
+    const reads = (!job.prefix && prefetched.get(job.id)) || new Map<number, Promise<Uint8Array>>();
+    if(!job.prefix) prefetched.delete(job.id);
     // Limit each burst so a new priority or pause can be picked up promptly.
     for(let step = 0; step < 8 && job && !isSessionLeaving(session); step++) {
       const {id, peerId, mid, source, size, offset, phase} = job;
@@ -83,11 +139,15 @@ export function startTransfers(wake = false) {
         if(limit) {
           const now = Date.now();
           if(now < nextAt[phase]) return;
-          const amount = phase === 'download' ? Math.min(part, size - offset) : Math.min(5242880, size - job.uploaded);
+          const amount = phase === 'download' ? Math.min(part, size - offset) : Math.min(uploadPart, size - job.uploaded);
           nextAt[phase] = now + amount / (limit * 1024) * 1000;
         }
       }
-      const command: Command = {action: 'step', id, offset};
+      if(job.prefix) {
+        await call({action: 'prefix', id, uploaded: job.uploaded});
+        return;
+      }
+      const command: Command = {action: 'step', id, offset, downloading: phase === 'download'};
       let bytes: Uint8Array;
       if(phase === 'download') {
         try {
@@ -106,8 +166,24 @@ export function startTransfers(wake = false) {
         }
       }
       const result = await call(command, bytes);
+      if(result.finished) {
+        const {id, name, size} = result.finished;
+        ++revision;
+        batch(() => {
+          finishLinkedDownload(user, result.finished);
+          client.setLinkedUploads(rows => rows.filter(row => row.id !== id));
+          client.saveUploadHistory(rows => [{fromTelegram: true, id, name, size, status: 2, progress: 100, updated: Math.floor(Date.now() / 1000)}, ...rows]);
+        });
+      }
+      if(result.completed && settings.telegramNotify) {
+        const {toast} = await import('@components/toast');
+        if(!isSessionLeaving(session)) toast('已转存到光鸭云盘 · ' + result.completed);
+      }
       job = result.read || result.next;
-      if(step === 7 && job?.phase === 'download' && reads.has(job.offset)) prefetched.set(job.id, reads);
+      if(job?.phase === 'download' && (step === 7 || job.stream && job.offset % uploadPart === 0)) {
+        if(reads.has(job.offset)) prefetched.set(job.id, reads);
+        return;
+      }
     }
   }
 
@@ -118,7 +194,6 @@ export function startTransfers(wake = false) {
         settings = client.loadSettings();
         const result = await call({action: 'plan', uploads: settings.maxUploadTasks});
         if(!result.active && !tasks.size) {
-          localStorage.removeItem(marker);
           return;
         }
         const slots = {download: Math.min(settings.maxDownloadTasks, (await preferences).tasks), upload: settings.maxUploadTasks, hash: 1};
@@ -127,12 +202,13 @@ export function startTransfers(wake = false) {
         for(const row of tasks.values()) slots[row.lane as keyof typeof slots]--;
         for(const job of result.jobs) {
           const lane = job.phase === 'download' || job.phase === 'hash' ? job.phase : 'upload';
-          if(tasks.has(job.id) || slots[lane] <= 0) continue;
+          const taskId = job.prefix ? 'put:' + job.id : job.id;
+          if(tasks.has(taskId) || slots[lane] <= 0) continue;
           if(lane === 'download' && settings.downloadSpeedLimitEnabled && Date.now() < nextAt.download) continue;
           if(lane === 'upload' && settings.uploadSpeedLimitEnabled && Date.now() < nextAt.upload) continue;
           slots[lane]--;
-          const promise = processJob(job, depth).catch(error => {failure = error;}).finally(() => tasks.delete(job.id));
-          tasks.set(job.id, {lane, promise});
+          const promise = processJob(job, depth).catch(error => {failure = error;}).finally(() => tasks.delete(taskId));
+          tasks.set(taskId, {lane, promise});
         }
         // Paused, cancelled or displaced by a higher priority transfer.
         for(const id of prefetched.keys()) if(!tasks.has(id)) prefetched.delete(id);
@@ -142,11 +218,19 @@ export function startTransfers(wake = false) {
       await Promise.all(Array.from(tasks.values(), task => task.promise));
     }
   }
+  const timer = setInterval(() => {
+    if(!isSessionLeaving(session)) void restoreTransfers(call, false);
+  }, 900);
   void pump().catch(error => {
+    failure = error;
     if(!isSessionLeaving(session) && !['Expired', 'AccountChanged'].includes(error.message)) {
       setTimeout(() => {
         if(!isSessionLeaving(session)) startTransfers();
       }, 15000);
     }
-  }).finally(() => running.delete(session));
+  }).finally(() => {
+    clearInterval(timer);
+    running.delete(session);
+    if(!isSessionLeaving(session)) void restoreTransfers(transferCommands(), !failure);
+  });
 }

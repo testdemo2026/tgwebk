@@ -58,12 +58,21 @@ const {mkdirSync, readFileSync} = require('node:fs');
           item.once('done', (_event, state) => globalThis.smokeDownloads.push({file: item.getSavePath(), state}));
         });
       });
+      // Exercise the native IPC and real Chromium writes without a human
+      // choosing folders or granting access outside this fresh test build.
+      const selected = path.join(folderRoot, 'Downloads', 'selected');
+      mkdirSync(selected, {recursive: true});
+      await electron.evaluate(({dialog}, selected) => {
+        dialog.showOpenDialog = async() => ({canceled: false, filePaths: [selected]});
+      }, selected);
       const name = `portable-smoke-${Date.now()}.txt`;
-      await page.evaluate((name) => {
+      await page.evaluate(async(name) => {
+        const dir = await window.desktopDownloads.folder('smoke', '', 'once');
         for(let index = 0; index < 2; ++index) {
           const a = document.createElement('a');
           a.href = URL.createObjectURL(new Blob(['portable download test']));
           a.download = name;
+          await window.desktopDownloads.target(a.href, dir);
           a.click();
           setTimeout(() => URL.revokeObjectURL(a.href), 10000);
         }
@@ -78,7 +87,7 @@ const {mkdirSync, readFileSync} = require('node:fs');
       assert.equal(new Set(downloads.map(({file}) => file.toLowerCase())).size, 2);
       for(const download of downloads) {
         assert.equal(download.state, 'completed');
-        assert.equal(path.dirname(download.file), path.join(folderRoot, 'Downloads'));
+        assert.equal(path.dirname(download.file), selected);
         assert.equal(readFileSync(download.file, 'utf8'), 'portable download test');
       }
       console.log(JSON.stringify({storage, downloads}, null, 2));

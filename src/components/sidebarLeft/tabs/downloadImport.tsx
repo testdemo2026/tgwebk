@@ -1,11 +1,10 @@
 import {createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
-import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import InputSearch from '@components/inputSearch';
 import {DownloadButton, DownloadField, DownloadSelect} from '@components/downloadControls';
 import Row from '@components/rowTsx';
 import {getManagersSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
-import {chooseFolder, pickDirectory, readPreferences, requestAccess, savePreferences, type DownloadPreferences} from '@lib/files/downloadPreferences';
+import {chooseFolder, desktopDownloads, pickDirectory, readPreferences, requestAccess, savePreferences, type DownloadPreferences} from '@lib/files/downloadPreferences';
 import appDownloadManager from '@lib/appDownloadManager';
 import {i18n, type LangPackKey} from '@lib/langPack';
 import type {AppManagers} from '@lib/managers';
@@ -30,9 +29,8 @@ function parseManifest(text: string) {
   return {id: data.id as number, files};
 }
 
-export default function DownloadImport(props: {file: File, close: () => void}) {
-  const [tab] = useSuperTab();
-  const {managers} = tab;
+export default function DownloadImport(props: {file: File, managers: AppManagers, close: () => void}) {
+  const {managers} = props;
   const session = getManagersSession(managers);
   const user = rootScope.myId;
   let disposed = false;
@@ -252,12 +250,14 @@ export default function DownloadImport(props: {file: File, close: () => void}) {
             <DownloadButton disabled={page() + 1 >= pages()} onClick={() => setPage(page() + 1)}>{i18n('Downloads.Next')}</DownloadButton>
           </div>
         </Show>
-        <Show when={fast && pickDirectory} fallback={<div class={styles.detail}>{i18n('Downloads.Browser')}</div>}>
-          <Row disabled={busy()} clickable={folder}>
-            <Row.Title>{i18n('Downloads.Directory')}</Row.Title>
-            <Row.Subtitle><bdi style={{'white-space': 'normal'}}>{prefs().destinationPath || prefs().destination?.name || i18n('Downloads.Browser')}</bdi></Row.Subtitle>
-          </Row>
-          <Show when={changedFolder()}><div class={styles.detail}>{i18n('Downloads.ImportHint')}</div></Show>
+        <Show when={!desktopDownloads?.folder}>
+          <Show when={fast && pickDirectory} fallback={<div class={styles.detail}>{i18n('Downloads.Browser')}</div>}>
+            <Row disabled={busy()} clickable={folder}>
+              <Row.Title>{i18n('Downloads.Directory')}</Row.Title>
+              <Row.Subtitle><bdi style={{'white-space': 'normal'}}>{prefs().destinationPath || prefs().destination?.name || i18n('Downloads.Browser')}</bdi></Row.Subtitle>
+            </Row>
+            <Show when={changedFolder()}><div class={styles.detail}>{i18n('Downloads.ImportHint')}</div></Show>
+          </Show>
         </Show>
       </Show>
       <div class={styles.footer}>

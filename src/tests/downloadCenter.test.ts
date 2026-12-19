@@ -1,10 +1,38 @@
 import {describe, expect, it, vi} from 'vitest';
-import {downloads, forgetDownloads, loadDownloads, registerDownload} from '@lib/files/activeDownloads';
+import {downloadIndicator, downloads, syncLinkedDownloads, forgetDownloads, loadDownloads, registerDownload} from '@lib/files/activeDownloads';
 import {downloadHistory} from '@lib/files/downloadPreferences';
 import {downloadModeKey} from '@lib/files/downloadMode';
 import deferredPromise from '@helpers/cancellablePromise';
 
 describe('download center', () => {
+  it('counts and weights only active and queued downloads, including linked transfers', () => {
+    const user = 304 as PeerId;
+    const local = registerDownload(user, {name: 'local.mp4', mediaId: '3', size: 100, fast: false});
+    const linked = {name: 'saved.zip', id: '4', peerId: -1 as PeerId, mid: 12, size: 300, phase: 'download'};
+    const update = (status: string, offset: number) => syncLinkedDownloads(user, [{...linked, status, offset}], vi.fn());
+    expect(downloadIndicator(user)).toEqual({count: 1, angle: 0});
+    local.start();
+    local.update({done: 80, total: 100, offset: 0, fileName: 'local.mp4'});
+    update('running', 60);
+    expect(downloadIndicator(user)).toEqual({count: 2, angle: 126});
+    local.pause();
+    expect(downloadIndicator(user)).toEqual({count: 1, angle: 72});
+    update('paused', 60);
+    expect(downloadIndicator(user)).toEqual({count: 0, angle: 0});
+    expect(downloads(user)).toHaveLength(2);
+    update('running', 160);
+    expect(downloadIndicator(user)).toEqual({count: 1, angle: 192});
+    update('failed', 160);
+    expect(downloadIndicator(user)).toEqual({count: 0, angle: 0});
+    update('running', 0);
+    expect(downloadIndicator(user)).toEqual({count: 1, angle: 0});
+    syncLinkedDownloads(user, [], vi.fn());
+    expect(downloadIndicator(user)).toEqual({count: 0, angle: 0});
+    local.set('completed');
+    expect(downloadIndicator(user)).toEqual({count: 0, angle: 0});
+    forgetDownloads(user);
+  });
+
   it('keeps separate account histories and restores interrupted work as paused', async() => {
     const user = 301 as PeerId;
     const key = 'history-' + downloadModeKey(user);
@@ -16,6 +44,7 @@ describe('download center', () => {
     const [task] = downloads(user);
     expect(task.phase()).toBe('paused');
     expect(task.progress().done).toBe(250);
+    expect(downloadIndicator(user)).toEqual({count: 0, angle: 0});
     expect(registerDownload(user, row)).toBe(task);
     task.start();
     const time = task.progress().at;

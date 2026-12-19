@@ -88,6 +88,35 @@ test('refreshes once, maps files, separates the recycle bin and signs out', asyn
   assert.deepEqual(await call({op: 'files'}), {error: 'Expired'});
 });
 
+test('recent accepts a cursor-only final page without losing earlier batches or following a stale cursor', async() => {
+  const cursor = '1900000000000000001';
+  const page = {total: 1, cursor, hasMore: true, list: [{
+    actionType: 3, collectionId: 'group', actionDetails: [
+      {fileId: '1', fileName: 'a.mp4'}, {fileId: '2', fileName: 'b.pdf'}
+    ]
+  }]};
+  const call = await login((url, options) => {
+    assert.equal(url.pathname, '/userres/v1/get_user_action');
+    const requested = JSON.parse(options.body).cursor;
+    assert.ok(requested === '' || requested === cursor);
+    return Response.json({data: requested ? {total: 1, cursor} : page});
+  });
+  const first = await call({op: 'recent'});
+  assert.equal(first.cursor, cursor);
+  assert.equal(first.items[0].recentOp, 'upload');
+  assert.deepEqual(first.items[0].recentFiles.map(file => file.name), ['a.mp4', 'b.pdf']);
+  assert.deepEqual(await call({op: 'recent', cursor: first.cursor}), {items: [], cursor: undefined});
+});
+
+test('recent opens an empty first page but still reports malformed lists', async() => {
+  let data = {total: 1, cursor: '1900000000000000001'};
+  const call = await login(() => Response.json({data}));
+  assert.deepEqual(await call({op: 'recent'}), {items: [], cursor: undefined});
+  for(data of [{total: 1}, {list: {}, cursor: '1'}, {hasMore: true, cursor: '1'}, []]) {
+    assert.deepEqual(await call({op: 'recent'}), {error: 'InvalidList'});
+  }
+});
+
 test('opens an empty share folder even when list and total are omitted, preserving long IDs', async() => {
   const call = await login(async(_, {body}) => {
     const {parentId} = JSON.parse(body);

@@ -11,7 +11,8 @@ import TransitionSlider from '@components/transition';
 import AppSearchSuper, {SearchSuperMediaType} from '@components/appSearchSuper';
 import {DateData, fillTipDates} from '@helpers/date';
 import {MOUNT_CLASS_TO} from '@config/debug';
-import {downloads, forgetDownloads, loadDownloads} from '@lib/files/activeDownloads';
+import formatBytes from '@helpers/formatBytes';
+import {activeDownloads, downloadIndicator, downloads, forgetDownloads, loadDownloads, totalDownloadSpeed} from '@lib/files/activeDownloads';
 import {AppDownloadCenterTab, AppSettingsTab} from '@components/solidJsTabs';
 import {AppCloudDrivesTab} from '@components/solidJsTabs/tabs';
 import {AppNewChannelTab} from '@components/solidJsTabs/tabs';
@@ -189,13 +190,33 @@ export class AppSidebarLeft extends SidebarSlider {
     const sidebarHeader = this.sidebarEl.querySelector('.item-main .sidebar-header');
     const downloadButton = ButtonIcon('download sidebar-downloads', {ariaLabel: 'Downloads.Center'});
     const count = createBadge('span', 18, 'primary');
-    downloadButton.append(count);
-    attachClickEvent(downloadButton, () => this.closeTabsBefore(() => this.createTab(AppDownloadCenterTab).open()));
-    sidebarHeader.append(this.inputSearch.container, downloadButton);
+    const downloadControl = document.createElement('div');
+    downloadControl.className = 'sidebar-downloads-wrap';
+    count.setAttribute('aria-hidden', 'true');
+    downloadButton.setAttribute('aria-haspopup', 'dialog');
+    downloadControl.append(downloadButton, count);
+    const updateDownloadTitle = () => {
+      const tasks = activeDownloads(rootScope.myId);
+      if(!tasks.length) {
+        downloadButton.title = I18n.format('Downloads.Center', true);
+        return;
+      }
+      const speed = totalDownloadSpeed(tasks, performance.now());
+      downloadButton.title = I18n.format('Downloads.Center', true) + ' · ' + tasks.length +
+        ' · ↓ ' + I18n.format('Downloads.Rate', true, [formatBytes(speed).textContent]);
+    };
+    downloadButton.addEventListener('mouseenter', updateDownloadTitle);
+    downloadButton.addEventListener('focus', updateDownloadTitle);
+    attachClickEvent(downloadButton, () => {
+      const managers = bindManagersToSession(this.managers);
+      void import('@components/sidebarLeft/tabs/downloadPopup').then(({default: show}) => show(managers));
+    });
+    sidebarHeader.append(this.inputSearch.container, downloadControl);
     const [account, setAccount] = createSignal(rootScope.myId);
     void loadDownloads(account());
     rootScope.addEventListener('account_switched', () => {
       for(const task of downloads(account())) {
+        if(task.control) continue;
         task.pause();
         task.retry = undefined;
       }
@@ -208,16 +229,15 @@ export class AppSidebarLeft extends SidebarSlider {
     createRoot(() => {
       let previous = -1;
       createEffect(() => {
-        const unfinished = downloads(account()).filter((task) => task.phase() !== 'completed');
-        const active = unfinished.filter((task) => task.phase() === 'active');
-        const total = active.reduce((sum, task) => sum + task.progress().total, 0);
-        const done = active.reduce((sum, task) => sum + task.progress().done, 0);
-        if(previous !== unfinished.length) {
-          previous = unfinished.length;
-          setBadgeCount(count, previous);
+        const {count: remaining, angle} = downloadIndicator(account());
+        if(previous !== remaining) {
+          previous = remaining;
+          downloadButton.classList.toggle('is-downloading', remaining > 0);
+          downloadButton.removeAttribute('title');
+          setBadgeCount(count, previous, previous > 99 ? '99+' : undefined);
+          downloadButton.setAttribute('aria-label', I18n.format('Downloads.Center', true) + (previous ? ' · ' + previous : ''));
         }
-        downloadButton.classList.toggle('is-downloading', !!active.length);
-        downloadButton.style.setProperty('--download-angle', (total ? Math.round(360 * done / total) : 0) + 'deg');
+        downloadButton.style.setProperty('--download-angle', angle + 'deg');
       });
     });
 
@@ -840,7 +860,7 @@ export class AppSidebarLeft extends SidebarSlider {
       verify: () => IS_CALL_SUPPORTED || IS_CONFERENCE_CALL_SUPPORTED
     }, {
       icon: 'download',
-      text: 'Downloads.Center',
+      text: 'Downloads.Menu',
       onClick: () => closeTabsBefore(() => this.createTab(AppDownloadCenterTab).open())
     }, {
       icon: 'cloud',

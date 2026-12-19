@@ -197,6 +197,7 @@ const generated: GeneratedSettingsSearchData = {
     {id: 'AppDownloadsTab:Downloads.Storage', sectionId: 'AppDownloadsTab', kind: 'subsection', titleLangKey: 'Downloads.Storage'},
     {id: 'AppDownloadsTab:Downloads.Tasks', sectionId: 'AppDownloadsTab', kind: 'row', titleLangKey: 'Downloads.Tasks'},
     {id: 'AppDownloadsTab:Downloads.Threads', sectionId: 'AppDownloadsTab', kind: 'row', titleLangKey: 'Downloads.Threads'},
+    {id: 'AppDownloadsTab:Drive.SettingsUseDefaultDir', sectionId: 'AppDownloadsTab', kind: 'toggle', titleLangKey: 'Drive.SettingsUseDefaultDir'},
     {id: 'AppEditFolderTab:ChatList.Filter.Archive', sectionId: 'AppEditFolderTab', kind: 'option', titleLangKey: 'ChatList.Filter.Archive'},
     {id: 'AppEditFolderTab:ChatList.Filter.Bots', sectionId: 'AppEditFolderTab', kind: 'option', titleLangKey: 'ChatList.Filter.Bots'},
     {id: 'AppEditFolderTab:ChatList.Filter.Channels', sectionId: 'AppEditFolderTab', kind: 'option', titleLangKey: 'ChatList.Filter.Channels'},

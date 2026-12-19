@@ -89,7 +89,10 @@ function resolveRecentAction(batch) {
 
 function recentRows(data, media) {
   if(!data || typeof data !== 'object' || Array.isArray(data)) fail('InvalidList');
-  const batches = data.list ?? (Number(data.total) > 0 ? undefined : []);
+  // An empty final page can contain just total and cursor, even with a nonzero total.
+  const hasCursor = typeof data.cursor === 'string' && data.cursor.length > 0;
+  const emptyPage = !data.hasMore && (hasCursor || data.total == null || Number(data.total) === 0);
+  const batches = data.list ?? (emptyPage ? [] : undefined);
   if(!Array.isArray(batches)) fail('InvalidList');
   const items = [];
   for(const batch of batches) {

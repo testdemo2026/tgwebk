@@ -12,7 +12,7 @@ export function telegramTransfer(message: MyMessage) {
     const extension = doc.mime_type?.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'bin';
     const name = doc.file_name || doc.attributes?.find(a => a._ === 'documentAttributeFilename')?.file_name ||
       doc.id + '.' + extension;
-    return {file: {peerId, mid, source: 'document:' + doc.id, name, size: doc.size}, options: getDocumentDownloadOptions(doc)};
+    return {file: {peerId, mid, source: 'document:' + doc.id, name, size: doc.size, mime: doc.mime_type}, options: getDocumentDownloadOptions(doc)};
   }
   if(media?._ === 'messageMediaPhoto' && !media.ttl_seconds && media.photo?._ === 'photo') {
     const photo = media.photo;
@@ -20,10 +20,10 @@ export function telegramTransfer(message: MyMessage) {
     .sort((a, b) => b.size - a.size)[0];
     if(!best?.size) return;
     return {
-      file: {peerId, mid, source: 'photo:' + photo.id + ':' + best.type, name: photo.id + '.jpg', size: best.size},
+      file: {peerId, mid, source: 'photo:' + photo.id + ':' + best.type, name: photo.id + '.jpg', size: best.size, mime: 'image/jpeg'},
       options: getPhotoDownloadOptions(photo, best)
     };
   }
 }
 
-export type TransferFile = ReturnType<typeof telegramTransfer>['file'];
+export type TransferFile = ReturnType<typeof telegramTransfer>['file'] & {folders?: string[]};

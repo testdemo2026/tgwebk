@@ -351,7 +351,14 @@ if(!app.requestSingleInstanceLock()) {
     const receipts = new Map();
     const driveDownloads = new Map();
     const activeDriveDownloads = new Map();
-    const driveTransferConfig = new Map();
+    const targets = require('./drive/downloadTargets.cjs').downloadTargets(storage.paths, async defaultPath => {
+      const focused = BrowserWindow.getFocusedWindow();
+      const parent = focused && !focused.isDestroyed() ? focused : mainWindow;
+      const chosen = await dialog.showOpenDialog(parent, {
+        properties: ['openDirectory', 'createDirectory'], defaultPath
+      });
+      if(!chosen.canceled) return chosen.filePaths[0];
+    });
     const pendingDrive = new Map();
     let drivePowerSaveId;
     const setDrivePowerSave = (enabled) => {
@@ -363,16 +370,6 @@ if(!app.requestSingleInstanceLock()) {
         if(powerSaveBlocker.isStarted(drivePowerSaveId)) powerSaveBlocker.stop(drivePowerSaveId);
         drivePowerSaveId = undefined;
       }
-    };
-    const resolveDriveDownloadDir = (driveKey, explicitDir) => {
-      const configured = (typeof explicitDir === 'string' && explicitDir.trim()) || driveTransferConfig.get(driveKey)?.downloadDir;
-      if(typeof configured === 'string' && configured.trim()) {
-        try {
-          const stat = statSync(configured.trim(), {throwIfNoEntry: false});
-          if(stat && stat.isDirectory()) return configured.trim();
-        } catch{}
-      }
-      return storage.paths.downloads;
     };
     const driveDownloadsFile = (key) => path.join(driveDownloadsDir, key + '.downloads.json');
     const readDriveDownloads = (key) => {
@@ -411,13 +408,14 @@ if(!app.requestSingleInstanceLock()) {
         const url = item.getURL();
         const address = item.getURLChain().find((address) => pendingDrive.has(address));
         const pendingItem = pendingDrive.get(address)?.shift();
-        const targetDir = pendingItem ? resolveDriveDownloadDir(pendingItem.key, pendingItem.dir) : storage.paths.downloads;
+        const key = url.match(/\/d\/(\d+)$/)?.[1] || url;
+        const targetDir = pendingItem?.dir || targets.take(key) || storage.paths.downloads;
+        if(pendingItem && !pendingDrive.get(address).length) pendingDrive.delete(address);
         const file = downloadPath(targetDir, item.getFilename(), reservedDownloads);
         reservedDownloads.add(file.toLowerCase());
         item.setSavePath(file);
-        if(pendingItem) {
+        if(pendingItem?.record) {
           const {key: driveKey, record} = pendingItem;
-          if(!pendingDrive.get(address).length) pendingDrive.delete(address);
           activeDriveDownloads.set(record, item);
           record.canControl = true;
           let sampleTime = Date.now(), previous = 0;
@@ -443,7 +441,6 @@ if(!app.requestSingleInstanceLock()) {
             saveDriveDownloads(driveKey);
           });
         }
-        const key = url.match(/\/d\/(\d+)$/)?.[1] || url;
         let finish;
         const receipt = new Promise((resolve) => finish = resolve);
         receipts.set(key, receipt);
@@ -469,31 +466,8 @@ if(!app.requestSingleInstanceLock()) {
       event.senderFrame === mainWindow.webContents.mainFrame && isAppUrl(event.senderFrame.url);
     ipcMain.handle('guangya', async(event, key, args, bytes) => {
       if(!fromApp(event)) return {error: 'Invalid'};
-      if(args.op === 'chooseDownloadDir') {
-        const defaultPath = resolveDriveDownloadDir(key);
-        const focused = BrowserWindow.getFocusedWindow();
-        const dialogParent = focused && !focused.isDestroyed() ? focused : mainWindow;
-        const chosen = await dialog.showOpenDialog(dialogParent, {
-          properties: ['openDirectory', 'createDirectory'],
-          defaultPath
-        });
-        if(chosen.canceled || !chosen.filePaths?.[0]) return {};
-        const dir = chosen.filePaths[0];
-        driveTransferConfig.set(key, {...driveTransferConfig.get(key), downloadDir: dir});
-        return {dir};
-      }
       if(args.op === 'setTransferConfig') {
         const cfg = args.config && typeof args.config === 'object' ? args.config : {};
-        driveTransferConfig.set(key, {
-          downloadDir: typeof cfg.downloadDir === 'string' ? cfg.downloadDir : '',
-          useDefaultDownloadDir: !!cfg.useDefaultDownloadDir,
-          maxUploadTasks: Number(cfg.maxUploadTasks) || 8,
-          maxDownloadTasks: Number(cfg.maxDownloadTasks) || 8,
-          downloadSpeedLimitEnabled: !!cfg.downloadSpeedLimitEnabled,
-          downloadSpeedLimitKBps: Number(cfg.downloadSpeedLimitKBps) || 0,
-          downloadBufferMB: Number(cfg.downloadBufferMB) || 512,
-          preventSleepDuringTransfer: cfg.preventSleepDuringTransfer !== false
-        });
         driveProxyReady = applyDriveProxy(cfg, true);
         await driveProxyReady;
         return {};
@@ -527,38 +501,49 @@ if(!app.requestSingleInstanceLock()) {
         }
         return {items: driveDownloads.get(key) || []};
       }
+      if(args.op === 'download' && !targets.allows(args.dir)) return {error: 'Directory'};
       const result = await drive(key, args, bytes);
       if(args.op === 'logout' || result.error === 'Expired') {
         transferActivity(false);
         removeDriveDownloads(key);
-        driveTransferConfig.delete(key);
         setDrivePowerSave(false);
       }
       if(args.op === 'download' && result.url && fromApp(event)) {
+        let record;
         if(!args.vault && !args.ref) {
-          const record = {id: require('node:crypto').randomUUID(), name: args.name || 'Download', status: 1, progress: 0, updated: Math.floor(Date.now() / 1000)};
+          record = {id: require('node:crypto').randomUUID(), name: args.name || 'Download', status: 1, progress: 0, updated: Math.floor(Date.now() / 1000)};
           const existing = readDriveDownloads(key);
           driveDownloads.set(key, [record, ...existing].slice(0, 500));
           saveDriveDownloads(key);
-          const address = result.url;
-          const queue = pendingDrive.get(address) || [];
-          const entry = {key, record, dir: typeof args.dir === 'string' ? args.dir : undefined};
-          pendingDrive.set(address, queue);
-          queue.push(entry);
-          setTimeout(() => {
-            const index = queue.indexOf(entry);
-            if(index < 0) return;
+        }
+        // Shared and private downloads need a destination but no history entry.
+        const address = result.url;
+        const queue = pendingDrive.get(address) || [];
+        const entry = {key, record, dir: args.dir};
+        pendingDrive.set(address, queue);
+        queue.push(entry);
+        setTimeout(() => {
+          const index = queue.indexOf(entry);
+          if(index < 0) return;
+          if(record) {
             record.status = 3;
             saveDriveDownloads(key);
-            queue.splice(index, 1);
-            if(!queue.length) pendingDrive.delete(address);
-          }, 60000).unref();
-        }
+          }
+          queue.splice(index, 1);
+          if(!queue.length) pendingDrive.delete(address);
+        }, 60000).unref();
         await driveProxyReady;
         driveSession.downloadURL(result.url);
         return {};
       }
       return result;
+    });
+    ipcMain.handle('download-folder', (event, account, dir, mode) => {
+      if(fromApp(event)) return targets.folder(account, dir, mode);
+    });
+    ipcMain.handle('download-target', (event, key, dir) => {
+      if(!fromApp(event)) throw Error('Invalid sender');
+      targets.target(key, dir);
     });
     ipcMain.handle('download-saved', async(event, key) => {
       if(!fromApp(event) || typeof key !== 'string') return;
@@ -570,7 +555,7 @@ if(!app.requestSingleInstanceLock()) {
     });
     ipcMain.handle('download-show', async(event, name, size, directory, open) => {
       if(!fromApp(event)) return false;
-      if(directory && (typeof directory !== 'string' || !folders.allows({filePath: directory, isDirectory: true}))) return false;
+      if(directory && (typeof directory !== 'string' || !targets.allows(directory) && !folders.allows({filePath: directory, isDirectory: true}))) return false;
       const file = savedMedia(directory || storage.paths.downloads, name, size, open);
       if(!file) return false;
       if(open) return !(await shell.openPath(file));
@@ -610,8 +595,8 @@ if(!app.requestSingleInstanceLock()) {
       } catch{}
       return true;
     });
-    ipcMain.handle('download-exists', (event, name, size) =>
-      !!fromApp(event) && alreadyDownloaded(storage.paths.downloads, name, size));
+    ipcMain.handle('download-exists', (event, name, size, dir = storage.paths.downloads) =>
+      !!fromApp(event) && targets.allows(dir) && alreadyDownloaded(dir, name, size));
     const mediaViewerPermissions = new Set(['fullscreen', 'clipboard-sanitized-write']);
     const cloudDrivePermissions = new Set(['fullscreen', 'clipboard-sanitized-write', 'clipboard-read']);
     session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {

@@ -44,6 +44,9 @@ type CachedDownloadUrl = DownloadUrl & {resolvedObjectURL?: string};
 export type Progress = {reused?: number, resumeUnavailable?: boolean, done: number, fileName: string, total: number, offset: number};
 export type ProgressCallback = (details: Progress) => void;
 
+type SaveChoice = {prefs?: DownloadPreferences, directory?: string};
+type SaveReceipt = (name: string, url?: string) => Promise<void>;
+
 type DownloadType = 'url' | 'blob' | 'void' | 'disc';
 
 // * Resolved downloads are kept only to dedup a repeat request for the same media (the media viewer
@@ -458,37 +461,44 @@ export class AppDownloadManager {
 
   public downloadAlbumItem(item: DownloadMediaOptions, siblings: () => DownloadMediaOptions[]) {
     const choice = this.chooseDownload();
-    if(choice) {
-      const session = getAccountSession();
-      choice.then((prefs) => {
-        if(prefs?.group && !isSessionLeaving(session)) {
-          for(const other of siblings()) this.downloadToDisc(other, false, choice);
-        }
-      }).catch(noop);
-    }
+    const session = getAccountSession();
+    choice.then(({prefs}) => {
+      if(prefs?.group && !isSessionLeaving(session)) {
+        for(const other of siblings()) this.downloadToDisc(other, false, choice);
+      }
+    }).catch(noop);
     return this.downloadToDisc(item, false, choice);
   }
 
   public downloadBatch(options: DownloadMediaOptions[], confirmed?: DownloadPreferences) {
-    const choice = confirmed ? Promise.resolve(confirmed) : options.length && this.chooseDownload();
-    if(!choice) return options.map((item) => this.downloadToDisc(item));
-    const choices = options.map(() => deferredPromise<DownloadPreferences>());
-    choice.then((prefs) => {
+    if(!options.length) return [];
+    const choice = this.chooseDownload(confirmed);
+    const choices = options.map(() => deferredPromise<SaveChoice>());
+    choice.then((selection) => {
+      const {prefs} = selection;
       const indices = options.map((_, i) => i);
       if(prefs?.newestFirst) indices.sort((a, b) => (options[b].messageDate || 0) - (options[a].messageDate || 0));
-      for(const i of indices) choices[i].resolve(prefs);
+      for(const i of indices) choices[i].resolve(selection);
     }, (error) => choices.forEach((item) => item.reject(error)));
     return options.map((item, i) => this.downloadToDisc(item, false, choices[i]));
   }
 
-  private chooseDownload() {
+  private chooseDownload(confirmed?: DownloadPreferences): Promise<SaveChoice> {
     const user = rootScope.myId;
-    if(!offerParallelDownload(user)) return;
     const session = getAccountSession();
-    return import('@components/downloadChoice').then(({chooseDownload}) => chooseDownload(user, session));
+    const mode = confirmed || !offerParallelDownload(user) ? Promise.resolve(confirmed) :
+      import('@components/downloadChoice').then(({chooseDownload}) => chooseDownload(user, session));
+    return mode.then(async prefs => {
+      if(isSessionLeaving(session)) throw makeError('DOWNLOAD_CANCELED');
+      if(!('desktopDownloads' in window)) return {prefs};
+      const {desktopDirectory} = await import('@lib/files/downloadPreferences');
+      const directory = await desktopDirectory(user);
+      if(!directory || isSessionLeaving(session)) throw makeError('DOWNLOAD_CANCELED');
+      return {prefs, directory};
+    });
   }
 
-  public downloadToDisc(options: DownloadMediaOptions, justAttach?: boolean, choice?: Promise<DownloadPreferences>, existing?: DownloadTask): DownloadBlob {
+  public downloadToDisc(options: DownloadMediaOptions, justAttach?: boolean, choice?: Promise<SaveChoice>, existing?: DownloadTask): DownloadBlob {
     const media = options.media;
     const isDocument = media._ === 'document';
     const isWebFile = isWebFileLocation(media);
@@ -512,14 +522,23 @@ export class AppDownloadManager {
     // Only explicit saves of Telegram media. Preloads, mirrored progress and external URLs never prompt.
     if(!justAttach && (isDocument || media._ === 'photo')) choice ??= this.chooseDownload();
     if(justAttach || (!isDocument && media._ !== 'photo')) return this.saveToDisc(options, getOutFileName, justAttach);
-    choice ??= Promise.resolve(undefined);
     const user = rootScope.myId;
     let task = existing;
     let key: string;
-    const saved = (name: string, url?: string) => {
-      if(task?.transfer !== result) return;
+    let routing: Promise<void>;
+    const saved: SaveReceipt = async(name, url) => {
+      if(task?.transfer !== result || isSessionLeaving(session)) {
+        if(url) throw makeError('DOWNLOAD_CANCELED');
+        return;
+      }
       task.data.name = name;
       key = url;
+      if(url && task.data.directory && 'desktopDownloads' in window) {
+        const directory = task.data.directory;
+        routing = import('@lib/files/downloadPreferences').then(({desktopDownloads}) => desktopDownloads.target(url, directory));
+        await routing;
+        check();
+      }
     };
 
     const session = getAccountSession();
@@ -538,7 +557,7 @@ export class AppDownloadManager {
     const start = (item: DownloadMediaOptions) => {
       check();
       if(!item.parallel) task.start();
-      active = this.saveToDisc(item, () => item.parallel?.outputName || getOutFileName(), false, saved);
+      active = this.saveToDisc(item, () => item.parallel?.outputName || getOutFileName(), false, saved, task.data.directory);
       key = item.downloadId;
       let resumed = false, warned = false;
       active.addNotifyListener((progress: Progress) => {
@@ -556,19 +575,19 @@ export class AppDownloadManager {
       });
       return active;
     };
-    bindPromiseToDeferred(choice.then(async(prefs) => {
+    bindPromiseToDeferred(choice.then(async({prefs, directory}) => {
       check();
       const name = (prefs?.prefix && options.messagePrefix || '') + getOutFileName();
       const size = getDownloadMediaDetails(options).downloadOptions.size || 0;
       task ??= registerDownload(user, {
         name, size, mediaId: String(media.id), source: options.source, prefix: options.messagePrefix,
-        fast: !!prefs, partSize: prefs?.resume ? prefs.partSize : undefined,
-        directory: prefs?.destination && (prefs.destinationPath || prefs.destination.name)
+        fast: !!prefs, partSize: prefs?.resume ? prefs.partSize : undefined
       });
+      task.data.directory = directory || (prefs?.destination && (prefs.destinationPath || prefs.destination.name));
       task.transfer = result;
       task.retry = () => {
         if(isSessionLeaving(session)) return;
-        this.downloadToDisc({...options, downloadId: undefined}, false, Promise.resolve(prefs), task);
+        this.downloadToDisc({...options, downloadId: undefined}, false, Promise.resolve({prefs, directory}), task);
       };
       task.set('waiting');
       if(!prefs) return start({...options});
@@ -576,7 +595,7 @@ export class AppDownloadManager {
       task.prioritize = () => queue.first(controller.signal);
       check();
       if(!matchExtension(name, prefs.extensions || '', !!prefs.exclude) ||
-        (prefs.skipSame && await sameFile(prefs.destination, name, getDownloadMediaDetails(options).downloadOptions.size))) {
+        (prefs.skipSame && await sameFile(prefs.destination, name, size, directory))) {
         check();
         const {showSkipped} = await import('@components/downloadChoice');
         if(task.transfer === result) {
@@ -605,6 +624,7 @@ export class AppDownloadManager {
       if(task?.transfer !== result) return;
       const {desktopDownloads} = await import('@lib/files/downloadPreferences');
       if(key && desktopDownloads?.saved) {
+        await routing;
         const receipt = await desktopDownloads.saved(key);
         if(task.transfer !== result) return;
         if(!receipt) throw new Error('File not saved');
@@ -624,7 +644,7 @@ export class AppDownloadManager {
     return result;
   }
 
-  private saveToDisc(options: DownloadMediaOptions, getOutFileName: () => string, justAttach?: boolean, saved?: (name: string, url: string) => void) {
+  private saveToDisc(options: DownloadMediaOptions, getOutFileName: () => string, justAttach?: boolean, saved?: SaveReceipt, directory?: string) {
     if(options.parallel?.target) {
       const item = {...options, downloadId: 'directory'};
       // Joining an existing transfer would leave the newly reserved file empty.
@@ -649,7 +669,11 @@ export class AppDownloadManager {
         // * 2. send download request and wait for a pong (downloadRequestReceived)
         // * 3. if pong is missing (something with request and can't handle it with iframe events),
         // *    fallback to regular download
-        pingPromise = pingPromise.then(() => {
+        pingPromise = pingPromise.then(async() => {
+          if(directory && 'desktopDownloads' in window) {
+            const {desktopDownloads} = await import('@lib/files/downloadPreferences');
+            await desktopDownloads.target(id, directory);
+          }
           const deferred = deferredPromise<void>();
 
           const onFinish = (good: boolean) => {
@@ -701,13 +725,18 @@ export class AppDownloadManager {
     };
 
     promise.addNotifyListener(onProgress);
-    promise.then((blob) => {
+    promise.then(async(blob) => {
       if(!blob) {
         return;
       }
 
       const url = URL.createObjectURL(blob);
-      saved?.(getOutFileName(), url);
+      try {
+        await saved?.(getOutFileName(), url);
+      } catch(error) {
+        URL.revokeObjectURL(url);
+        throw error;
+      }
       createDownloadAnchor(url, getOutFileName(), () => {
         URL.revokeObjectURL(url);
       });

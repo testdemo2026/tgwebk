@@ -32,11 +32,11 @@ async function oss(request, token, method, query, body, type = 'application/octe
   return {xml, etag: response.headers.get('etag')?.replaceAll('"', '')};
 }
 
-async function upload(api, state, {name, size, parentId, gcid, offset}, bytes, request, fail, checkpoint, confirmed) {
+async function upload(api, state, {name, size, parentId, gcid, offset}, bytes, request, fail, checkpoint, confirmed, direct = false) {
   if(!offset && (!checkpoint || !state)) {
     if(!name || !Number.isSafeInteger(size) || size <= 0 || size > 10000 * partSize) fail('Invalid');
     const small = size < 1024 * 1024;
-    if(small && bytes?.length !== size || !small && !/^[A-F0-9]{40}$/.test(gcid)) fail('Invalid');
+    if(small && bytes?.length !== size || !small && !direct && !/^[A-F0-9]{40}$/.test(gcid)) fail('Invalid');
     const token = await api('get_res_center_token', {
       capacity: 2, name, parentId, res: {fileSize: size, ...(small && {md5: md5(bytes)})}
     });
@@ -44,7 +44,7 @@ async function upload(api, state, {name, size, parentId, gcid, offset}, bytes, r
     state = {token, size, received: 0, parts: []};
     if(small) {
       if(token.creds) await oss(request, token, 'PUT', {}, bytes);
-    } else if(!(await api('check_can_flash_upload', {taskId: token.taskId, gcid})).canFlashUpload) {
+    } else if(direct || !(await api('check_can_flash_upload', {taskId: token.taskId, gcid})).canFlashUpload) {
       const {xml} = await oss(request, token, 'POST', {uploads: ''});
       state.uploadId = xml.match(/<UploadId>([^<]+)<\/UploadId>/)?.[1];
       if(!state.uploadId) fail();
@@ -92,4 +92,10 @@ async function upload(api, state, {name, size, parentId, gcid, offset}, bytes, r
   }
 }
 
-module.exports = {upload, partSize};
+async function abortMultipart(request, state) {
+  if(state?.uploadId && !state.verifying) {
+    await oss(request, state.token, 'DELETE', {uploadId: state.uploadId});
+  }
+}
+
+module.exports = {upload, partSize, abortMultipart};

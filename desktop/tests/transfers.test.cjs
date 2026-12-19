@@ -6,7 +6,7 @@ const {tmpdir} = require('node:os');
 const {join} = require('node:path');
 const {randomUUID} = require('node:crypto');
 
-test('Electron restarts resume 512 KiB download and 5 MiB OSS checkpoints, deduplicate and re-upload after clearing', {skip: process.platform !== 'win32'}, () => {
+test('Electron restarts resume 512 KiB download and 5 MiB OSS checkpoints, deduplicate and re-upload on explicit request', {skip: process.platform !== 'win32'}, () => {
   const directory = mkdtempSync(join(tmpdir(), 'guangya-transfer-'));
   const key = randomUUID();
   const env = {...process.env};

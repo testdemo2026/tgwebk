@@ -1,10 +1,15 @@
+import {createSignal, type Signal} from 'solid-js';
+import type {TransferControl} from '@lib/files/activeDownloads';
 import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import createSerializedQueue from '@helpers/createSerializedQueue';
 import bytesToHex from '@helpers/bytes/bytesToHex';
 import {fileKind} from '@appManagers/utils/messages/exportChat';
 import {isPdfDocumentName, isTextDocumentName} from '@components/documentViewer/types';
 import Modes from '@config/modes';
+import {driveSettingsFor, type DriveSettings} from '@lib/files/driveSettings';
 import rootScope from '@lib/rootScope';
+
+export {defaultDriveSettings, normalizeDriveSettings, type DriveSettings, type DriveProxyMode, type DriveProxyProtocol} from '@lib/files/driveSettings';
 
 export type ShareOptions = {
   shareType?: number, validateDuration?: number, autoFillCode?: boolean,
@@ -12,6 +17,9 @@ export type ShareOptions = {
 };
 
 export type DriveItem = {
+  fromTelegram?: boolean,
+  control?: TransferControl,
+  detail?: string,
   thumbnail?: string,
   options?: ShareOptions,
   name: string,
@@ -129,88 +137,13 @@ export type DriveProfile = {
   trashRetentionDays?: number,
   vaultUpdated?: number
 };
-export type DriveProxyMode = 'direct' | 'system' | 'custom';
-export type DriveProxyProtocol = 'http' | 'https' | 'socks5';
-export type DriveSettings = {
-  autoDetectMagnet: boolean,
-  autoDetectShare: boolean,
-  proxyMode: DriveProxyMode,
-  proxyProtocol: DriveProxyProtocol,
-  proxyHost: string,
-  proxyPort: number,
-  proxyUsername: string,
-  proxyPassword: string,
-  downloadDir: string,
-  useDefaultDownloadDir: boolean,
-  uploadSpeedLimitEnabled: boolean,
-  uploadSpeedLimitKBps: number,
-  maxUploadTasks: number,
-  maxDownloadTasks: number,
-  downloadSpeedLimitEnabled: boolean,
-  downloadSpeedLimitKBps: number,
-  downloadBufferMB: number,
-  preventSleepDuringTransfer: boolean
-};
-export const defaultDriveSettings: DriveSettings = {
-  autoDetectMagnet: true,
-  autoDetectShare: true,
-  proxyMode: 'direct',
-  proxyProtocol: 'http',
-  proxyHost: '',
-  proxyPort: 0,
-  proxyUsername: '',
-  proxyPassword: '',
-  downloadDir: '',
-  useDefaultDownloadDir: false,
-  uploadSpeedLimitEnabled: false,
-  uploadSpeedLimitKBps: 0,
-  maxUploadTasks: 8,
-  maxDownloadTasks: 8,
-  downloadSpeedLimitEnabled: false,
-  downloadSpeedLimitKBps: 0,
-  downloadBufferMB: 512,
-  preventSleepDuringTransfer: true
-};
-const validTaskCounts = new Set([1, 2, 3, 4, 5, 6, 8, 10]);
-const validBufferSizes = new Set([64, 128, 256, 512, 1024]);
-const validProxyModes = new Set<DriveProxyMode>(['direct', 'system', 'custom']);
-const validProxyProtocols = new Set<DriveProxyProtocol>(['http', 'https', 'socks5']);
-export function normalizeDriveSettings(raw?: Partial<DriveSettings>): DriveSettings {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const maxUploadTasks = Number(src.maxUploadTasks);
-  const maxDownloadTasks = Number(src.maxDownloadTasks);
-  const downloadBufferMB = Number(src.downloadBufferMB);
-  const speed = Number(src.downloadSpeedLimitKBps);
-  const uploadSpeed = Number(src.uploadSpeedLimitKBps);
-  const proxyPort = Number(src.proxyPort);
-  return {
-    autoDetectMagnet: typeof src.autoDetectMagnet === 'boolean' ? src.autoDetectMagnet : defaultDriveSettings.autoDetectMagnet,
-    autoDetectShare: typeof src.autoDetectShare === 'boolean' ? src.autoDetectShare : defaultDriveSettings.autoDetectShare,
-    proxyMode: validProxyModes.has(src.proxyMode) ? src.proxyMode : defaultDriveSettings.proxyMode,
-    proxyProtocol: validProxyProtocols.has(src.proxyProtocol) ? src.proxyProtocol : defaultDriveSettings.proxyProtocol,
-    proxyHost: typeof src.proxyHost === 'string' ? src.proxyHost.trim() : defaultDriveSettings.proxyHost,
-    proxyPort: Number.isInteger(proxyPort) && proxyPort >= 1 && proxyPort <= 65535 ? proxyPort : 0,
-    proxyUsername: typeof src.proxyUsername === 'string' ? src.proxyUsername : defaultDriveSettings.proxyUsername,
-    proxyPassword: typeof src.proxyPassword === 'string' ? src.proxyPassword : defaultDriveSettings.proxyPassword,
-    downloadDir: typeof src.downloadDir === 'string' ? src.downloadDir : defaultDriveSettings.downloadDir,
-    useDefaultDownloadDir: typeof src.useDefaultDownloadDir === 'boolean' ? src.useDefaultDownloadDir : defaultDriveSettings.useDefaultDownloadDir,
-    maxUploadTasks: validTaskCounts.has(maxUploadTasks) ? maxUploadTasks : defaultDriveSettings.maxUploadTasks,
-    maxDownloadTasks: validTaskCounts.has(maxDownloadTasks) ? maxDownloadTasks : defaultDriveSettings.maxDownloadTasks,
-    uploadSpeedLimitEnabled: src.uploadSpeedLimitEnabled === true,
-    uploadSpeedLimitKBps: Number.isFinite(uploadSpeed) && uploadSpeed > 0 ? Math.floor(uploadSpeed) : 0,
-    downloadSpeedLimitEnabled: typeof src.downloadSpeedLimitEnabled === 'boolean' ? src.downloadSpeedLimitEnabled : defaultDriveSettings.downloadSpeedLimitEnabled,
-    downloadSpeedLimitKBps: Number.isFinite(speed) && speed > 0 ? Math.floor(speed) : 0,
-    downloadBufferMB: validBufferSizes.has(downloadBufferMB) ? downloadBufferMB : defaultDriveSettings.downloadBufferMB,
-    preventSleepDuringTransfer: typeof src.preventSleepDuringTransfer === 'boolean' ? src.preventSleepDuringTransfer : defaultDriveSettings.preventSleepDuringTransfer
-  };
-}
 export type DriveView = 'files' | 'search' | 'trash' | 'shares' | 'tasks' | 'vault' | 'shared' | 'recent' | 'settings';
 export type DriveAction = 'mkdir' | 'rename' | 'delete' | 'recycle' | 'copy' | 'move' | 'share' | 'unshare' | 'import' | 'offline' |
   'clearTrash' | 'clearInvalidShares' | 'updateShare' | 'restoreShare' | 'unlock' | 'moveIn' | 'moveOut' | 'retryTask' | 'deleteTask' |
   'setDirectLink' | 'unsetDirectLink' | 'getDirectLink' | 'deleteRecent';
 type Args = {
   control?: 'pause' | 'resume' | 'cancel',
-  op: 'controlDownloads' | 'downloads' | 'clearDownloads' | 'chooseDownloadDir' | 'setTransferConfig' | 'setPowerSave' |
+  op: 'controlDownloads' | 'downloads' | 'clearDownloads' | 'setTransferConfig' | 'setPowerSave' |
     DriveView | DriveAction | 'status' | 'send' | 'login' | 'logout' | 'profile' | 'upload' | 'download' | 'qrStart' | 'qrPoll' |
     'preview' | 'detail' | 'taskStatus' | 'cloudTask' | 'resolve' | 'torrent' | 'summary' | 'shareSize' | 'lock' |
     'trafficStats' | 'trafficHistory' | 'directLinkLogs' | 'directLinkLimits' | 'setDirectLinkLimits',
@@ -235,11 +168,11 @@ export type DriveResult = DriveProfile & {
   logs?: DriveDirectLinkLog[],
   dailyLimit?: number,
   dailyIpLimit?: number,
-  dir?: string,
   error?: string, signedIn?: boolean, items?: DriveItem[], url?: string, code?: string, done?: boolean
 };
 type Invoke = (key: string, args: Args, bytes?: Uint8Array) => Promise<DriveResult>;
-const uploadHistory = new WeakMap<object, DriveItem[]>();
+const uploadHistory = new WeakMap<object, Signal<DriveItem[]>>();
+const liveUploads = new WeakMap<object, Signal<DriveItem[]>>();
 const sessions = new WeakMap<object, string>();
 
 // Only a random lookup ID is kept here. The desktop main process encrypts the
@@ -373,30 +306,35 @@ export function driveClient(active: () => boolean) {
 
   const uploadStorageKey = () => user ? 'guangya.uploads.' + (Modes.test ? 'test.' : '') + user : undefined;
   const loadUploadHistory = (): DriveItem[] => {
-    const cached = uploadHistory.get(session);
-    if(cached) return cached;
     const storageKey = uploadStorageKey();
     if(storageKey) {
       try {
         const raw = JSON.parse(localStorage.getItem(storageKey) || '[]');
         if(Array.isArray(raw)) {
           const rows: DriveItem[] = raw.slice(0, 500).map((entry) => ({
+            id: typeof entry.id === 'string' ? entry.id : undefined,
+            fromTelegram: entry.fromTelegram === true,
             name: String(entry.name || ''),
             size: Number(entry.size || 0),
             status: entry.status === 2 ? 2 : 3,
             progress: entry.status === 2 ? 100 : Number(entry.progress || 0),
             ...(entry.updated > 0 && {updated: Number(entry.updated)})
           })).filter((entry) => entry.name);
-          uploadHistory.set(session, rows);
           return rows;
         }
       } catch{}
     }
     return [];
   };
-  const persistUploadHistory = (rows: DriveItem[]) => {
+  function sharedRows(cache: WeakMap<object, Signal<DriveItem[]>>, load: () => DriveItem[]) {
+    if(!cache.has(session)) cache.set(session, createSignal(load()));
+    return cache.get(session);
+  }
+  const [linkedUploads, setLinkedUploads] = sharedRows(liveUploads, () => []);
+  const [uploads, setUploads] = sharedRows(uploadHistory, loadUploadHistory);
+  const persistUploadHistory = (update: DriveItem[] | ((rows: DriveItem[]) => DriveItem[])) => {
+    const rows = setUploads(update);
     const sliced = rows.slice(0, 500);
-    uploadHistory.set(session, sliced);
     const storageKey = uploadStorageKey();
     if(storageKey) {
       try {
@@ -406,22 +344,7 @@ export function driveClient(active: () => boolean) {
     }
   };
 
-  const settingsStorageKey = () => 'guangya.settings.' + (Modes.test ? 'test.' : '') + (user || 'web');
-  const loadSettings = (): DriveSettings => {
-    try {
-      const raw = JSON.parse(localStorage.getItem(settingsStorageKey()) || '{}');
-      return normalizeDriveSettings(raw);
-    } catch{
-      return {...defaultDriveSettings};
-    }
-  };
-  const saveSettings = (next: DriveSettings) => {
-    const normalized = normalizeDriveSettings(next);
-    try {
-      localStorage.setItem(settingsStorageKey(), JSON.stringify(normalized));
-    } catch{}
-    return normalized;
-  };
+  const {loadSettings, saveSettings} = driveSettingsFor(user);
 
   const searchHistoryKey = () => 'guangya.searchHistory.' + (Modes.test ? 'test.' : '') + (user || 'web');
   const loadSearchHistory = (): string[] => {
@@ -444,7 +367,7 @@ export function driveClient(active: () => boolean) {
 
   return {
     call, upload, lock, enter, leave, isUnlocked: () => !!unlocked, persistent: !!desktop && !!user,
-    uploadHistory: loadUploadHistory,
+    uploadHistory: uploads, linkedUploads, setLinkedUploads,
     saveUploadHistory: persistUploadHistory,
     loadSettings,
     saveSettings,

@@ -17,6 +17,8 @@ if(process.isMainFrame) {
     show: (name, size, directory, open) => ipcRenderer.invoke('download-show', name, size, directory, open),
     paths: () => ipcRenderer.invoke('download-paths'),
     selected: (name) => ipcRenderer.invoke('download-selected', name),
-    exists: (name, size) => ipcRenderer.invoke('download-exists', name, size)
+    folder: (account, dir, mode) => ipcRenderer.invoke('download-folder', account, dir, mode),
+    target: (key, dir) => ipcRenderer.invoke('download-target', key, dir),
+    exists: (name, size, dir) => ipcRenderer.invoke('download-exists', name, size, dir)
   });
 }

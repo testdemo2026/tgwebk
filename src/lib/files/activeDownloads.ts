@@ -9,6 +9,7 @@ type RecordData = {
   name: string,
   size: number,
   mediaId: string,
+  guangyaId?: string,
   source?: DownloadMediaOptions['source'],
   prefix?: string,
   fast: boolean,
@@ -18,13 +19,41 @@ type RecordData = {
   phase: Phase
 };
 
+export type TransferControl = (action: 'pause' | 'resume' | 'cancel' | 'priority') => void;
+const [linked, setLinked] = createSignal<DownloadTask[]>([]);
 const [tasks, setTasks] = createSignal<DownloadTask[]>([]);
 const histories = new Map<PeerId, Promise<void>>();
 const pending = new Map<PeerId, ReturnType<typeof setTimeout>>();
 const historyKey = (user: PeerId) => 'history-' + downloadModeKey(user);
 
 export function downloads(user: PeerId) {
-  return tasks().filter((task) => task.user === user);
+  return [...tasks(), ...linked()].filter((task) => task.user === user);
+}
+
+export function activeDownloads(user: PeerId) {
+  return downloads(user).filter(task => {
+    const phase = task.phase();
+    return phase === 'active' || phase === 'waiting';
+  });
+}
+
+export function downloadIndicator(user: PeerId) {
+  let count = 0, done = 0, total = 0;
+  for(const task of activeDownloads(user)) {
+    const progress = task.progress();
+    ++count;
+    done += progress.done;
+    total += progress.total;
+  }
+  return {count, angle: total ? Math.round(360 * done / total) : 0};
+}
+
+export function totalDownloadSpeed(tasks: DownloadTask[], now: number) {
+  return tasks.reduce((sum, task) => {
+    if(task.phase() !== 'active') return sum;
+    const {at, speed} = task.progress();
+    return sum + (now - at < 4000 ? speed : 0);
+  }, 0);
 }
 
 export function loadDownloads(user: PeerId) {
@@ -51,7 +80,7 @@ function persist(user: PeerId, delay = 0) {
     const {downloadHistory} = await import('@lib/files/downloadPreferences');
     if(histories.get(user) !== loading) return;
     // Never serialize Telegram media, access hashes, message bodies or directory handles.
-    const rows = downloads(user).map((task) => task.record());
+    const rows = tasks().filter(task => task.user === user).map((task) => task.record());
     await downloadHistory.write(historyKey(user), rows).catch(noop);
   }, delay));
 }
@@ -59,13 +88,17 @@ function persist(user: PeerId, delay = 0) {
 export function cancelDownloads(user: PeerId, selection: DownloadTask[]) {
   // A transfer may have completed while the confirmation was open.
   const cancelled = new Set(selection.filter((task) => task.user === user && task.phase() !== 'completed'));
-  for(const task of cancelled) task.pause();
+  for(const task of cancelled) {
+    if(task.control) task.control('cancel');
+    else task.pause();
+  }
   setTasks((list) => list.filter((task) => !cancelled.has(task)));
   persist(user);
 }
 
 export function forgetDownloads(user: PeerId, logout = false) {
   if(logout) {
+    setLinked(list => list.filter(task => task.user !== user));
     downloads(user).forEach((task) => task.pause());
     clearTimeout(pending.get(user));
     pending.delete(user);
@@ -82,6 +115,7 @@ export class DownloadTask {
   private stats = createSignal({done: 0, total: 0, speed: 0, at: 0});
   public phase = this.state[0];
   public progress = this.stats[0];
+  public control?: TransferControl;
   public transfer?: DownloadBlob;
   public retry?: () => void;
   public prioritize?: () => void;
@@ -114,6 +148,11 @@ export class DownloadTask {
     persist(this.user);
   }
 
+  public sync(phase: Phase, done: number, speed: number) {
+    this.state[1](phase);
+    this.stats[1]({done, total: this.data.size, speed, at: performance.now()});
+  }
+
   public start() {
     this.lastTime = performance.now();
     this.previous = this.rate = 0;
@@ -137,6 +176,7 @@ export class DownloadTask {
 
   public pause() {
     if(this.phase() !== 'active' && this.phase() !== 'waiting') return;
+    if(this.control) return this.control('pause');
     this.set('paused');
     this.transfer?.cancel?.();
     this.transfer = undefined;
@@ -144,15 +184,51 @@ export class DownloadTask {
   }
 
   public remove() {
+    if(this.control) return this.control('cancel');
     this.pause();
     setTasks((list) => list.filter((task) => task !== this));
     persist(this.user);
   }
 
   public first() {
+    if(this.control) return this.control('priority');
     this.prioritize?.();
     setTasks((list) => [this, ...list.filter((task) => task !== this)]);
   }
+}
+
+// Active jobs already have durable checkpoints. Only completed downloads
+// belong in downloadHistory, so restart never creates a second local download.
+type LinkedFile = {id: string, peerId: PeerId, mid: number, name: string, size: number, fast?: boolean};
+
+function linkedTask(user: PeerId, file: LinkedFile) {
+  const {id, peerId, mid, name, size, fast} = file;
+  return new DownloadTask(user, {
+    name, size, fast: fast !== false, mediaId: id, guangyaId: id, source: {peerId, mid}, done: 0, phase: 'waiting'
+  });
+}
+
+export function syncLinkedDownloads(user: PeerId, rows: (LinkedFile & {
+  status: string, phase: string, offset: number, started?: boolean, speed?: number
+})[], control: (id: string, action: Parameters<TransferControl>[0]) => void) {
+  setLinked(previous => {
+    const existing = new Map(previous.filter(task => task.user === user).map(task => [task.data.guangyaId, task]));
+    return rows.map(row => {
+      const task = existing.get(row.id) || linkedTask(user, row);
+      task.control = action => control(row.id, action);
+      const phase = row.status === 'failed' || row.status === 'paused' ? row.status :
+        !row.started && !row.offset ? 'waiting' : 'active';
+      task.sync(phase, row.offset, row.phase === 'download' && phase === 'active' ? row.speed || 0 : 0);
+      return task;
+    });
+  });
+}
+
+export function finishLinkedDownload(user: PeerId, file: LinkedFile) {
+  setLinked(list => list.filter(task => task.data.guangyaId !== file.id));
+  const task = linkedTask(user, file);
+  task.sync('active', file.size, 0);
+  task.set('completed');
 }
 
 export function registerDownload(user: PeerId, data: Omit<RecordData, 'phase' | 'done'>) {

@@ -1,4 +1,4 @@
-import {DriveProxySettings} from '@components/sidebarLeft/tabs/guangyaSettings';
+import {DriveProxySettings, DriveTransferSettings} from '@components/sidebarLeft/tabs/guangyaSettings';
 import Row from '@components/rowTsx';
 import Section from '@components/section';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
@@ -31,6 +31,7 @@ export default function CloudDrives() {
           <Row.Subtitle>{i18n('Drive.Provider')}</Row.Subtitle>
         </Row>
       </Section>
+      <DriveTransferSettings />
       <DriveProxySettings />
     </>
   );

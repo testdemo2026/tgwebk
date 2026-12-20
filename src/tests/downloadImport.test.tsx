@@ -2,7 +2,6 @@ import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {render} from 'solid-js/web';
 import {stubComponentGlobals} from '@/tests/helpers/browserGlobals';
 import Provider, {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
-import {SuperTabProvider} from '@components/solidJsTabs/superTabProvider';
 import type SliderSuperTab from '@components/sliderTab';
 import {downloadModeKey} from '@lib/files/downloadMode';
 import {defaults, readPreferences, savePreferences} from '@lib/files/downloadPreferences';
@@ -19,11 +18,11 @@ const downloadBatch = vi.hoisted(() => vi.fn());
 vi.mock('@lib/apiManagerProxy', () => import('@/tests/mocks/stubModule'));
 vi.mock('@lib/appDownloadManager', () => ({default: {downloadBatch}}));
 
-let Center: typeof import('@components/sidebarLeft/tabs/downloadCenter').default;
+let ImportSection: typeof import('@components/sidebarLeft/tabs/downloadImport').DownloadImportSection;
 beforeAll(async() => {
   stubComponentGlobals();
   registerHotReloadGuard({toastNew: vi.fn()});
-  Center = (await import('@components/sidebarLeft/tabs/downloadCenter')).default;
+  ImportSection = (await import('@components/sidebarLeft/tabs/downloadImport')).DownloadImportSection;
 });
 
 const row = (id: number) => ({type: 'message', id, file: id + '.jpg'});
@@ -34,7 +33,7 @@ function open(text: string, getChatImportPage = vi.fn(), both = false) {
     appMessagesManager: {getChatImportPage}
   }} as unknown as SliderSuperTab;
   const parent = document.body.appendChild(document.createElement('div'));
-  dispose = render(() => <Provider><SuperTabProvider self={self}><Center /></SuperTabProvider></Provider>, parent);
+  dispose = render(() => <Provider><ImportSection managers={self.managers} /></Provider>, parent);
   if(text === undefined) return parent;
   const input = parent.querySelector<HTMLInputElement>('input[type=file]');
   const pick = vi.spyOn(input, 'click');
@@ -162,14 +161,14 @@ describe('JSON download import', () => {
     }
   });
 
-  it('keeps queue controls and progress out of the downloads sidebar', async() => {
+  it('keeps queue controls and progress out of the import section', async() => {
     const {registerDownload} = await import('@lib/files/activeDownloads');
     const task = registerDownload(rootScope.myId, {name: 'active.mp4', size: 1000, mediaId: '990', fast: false});
     task.start();
     try {
       const parent = open(undefined);
       expect(parent.textContent).toContain('Downloads.Import');
-      expect(parent.textContent).toContain('Downloads.Settings');
+      expect(parent.textContent).not.toContain('Downloads.Center');
       expect(parent.querySelector('article, progress, button[aria-pressed]')).toBeNull();
       expect(parent.textContent).not.toMatch(/active\.mp4|Downloads\.(Select|PauseAll|CancelAll|Empty)/);
       expect(task.phase()).toBe('active');
@@ -193,13 +192,17 @@ describe('JSON download import', () => {
     try {
       task.update({done: 500, total: 1000, offset: 0, fileName: 'clip.mp4'}, task.progress().at + 500);
       expect(parent.querySelector('progress')?.value).toBe(500);
-      expect(parent.textContent).not.toContain('Downloads.Settings');
+      expect(parent.textContent).not.toContain('Transfers.Settings');
       expect(parent.querySelector('[data-download-drop], input[type=file]')).toBeNull();
       expect(parent.textContent).not.toContain('Downloads.HintResume');
       expect(parent.textContent).not.toContain('Downloads.Import');
       expect(parent.querySelectorAll('article')).toHaveLength(3);
       const click = (label: string) => Array.from(parent.querySelectorAll<HTMLElement>('button, label')).find(b => b.textContent.includes(label)).click();
-      expect(parent.querySelectorAll('button[aria-pressed]')).toHaveLength(6);
+      expect(parent.querySelectorAll('button[aria-pressed]')).toHaveLength(9);
+      click('Transfers.Upload');
+      expect(parent.querySelectorAll('article')).toHaveLength(0);
+      click('Transfers.Download');
+      expect(parent.querySelectorAll('article')).toHaveLength(3);
       click('Downloads.Completed');
       expect(parent.textContent).toContain('done.jpg');
       expect(parent.querySelector('article small').textContent).toContain('Downloads.Fast');

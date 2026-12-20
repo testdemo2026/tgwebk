@@ -1,3 +1,4 @@
+import {initUploads} from '@lib/files/activeUploads';
 import {createEffect, createRoot, createSignal, createUniqueId, on} from 'solid-js';
 import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
@@ -13,7 +14,7 @@ import {DateData, fillTipDates} from '@helpers/date';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import formatBytes from '@helpers/formatBytes';
 import {activeDownloads, downloadIndicator, downloads, forgetDownloads, loadDownloads, totalDownloadSpeed} from '@lib/files/activeDownloads';
-import {AppDownloadCenterTab, AppSettingsTab} from '@components/solidJsTabs';
+import {AppDownloadsTab, AppSettingsTab} from '@components/solidJsTabs';
 import {AppCloudDrivesTab} from '@components/solidJsTabs/tabs';
 import {AppNewChannelTab} from '@components/solidJsTabs/tabs';
 import {AppContactsTab} from '@components/solidJsTabs/tabs';
@@ -188,7 +189,7 @@ export class AppSidebarLeft extends SidebarSlider {
     this.inputSearch = new InputSearch({oldStyle: true, placeholder: Modes.a11y ? 'Search' : undefined});
     if(!Modes.a11y) (this.inputSearch.input as HTMLInputElement).placeholder = ' ';
     const sidebarHeader = this.sidebarEl.querySelector('.item-main .sidebar-header');
-    const downloadButton = ButtonIcon('download sidebar-downloads', {ariaLabel: 'Downloads.Center'});
+    const downloadButton = ButtonIcon('data_transfer_filled sidebar-downloads', {ariaLabel: 'Downloads.Center'});
     const count = createBadge('span', 18, 'primary');
     const downloadControl = document.createElement('div');
     downloadControl.className = 'sidebar-downloads-wrap';
@@ -201,9 +202,11 @@ export class AppSidebarLeft extends SidebarSlider {
         downloadButton.title = I18n.format('Downloads.Center', true);
         return;
       }
-      const speed = totalDownloadSpeed(tasks, performance.now());
+      const speed = totalDownloadSpeed(tasks.filter(task => !task.data.upload), performance.now());
+      const up = totalDownloadSpeed(tasks.filter(task => task.data.upload), performance.now());
       downloadButton.title = I18n.format('Downloads.Center', true) + ' · ' + tasks.length +
-        ' · ↓ ' + I18n.format('Downloads.Rate', true, [formatBytes(speed).textContent]);
+        ' · ↓ ' + I18n.format('Downloads.Rate', true, [formatBytes(speed).textContent]) +
+        ' · ↑ ' + I18n.format('Downloads.Rate', true, [formatBytes(up).textContent]);
     };
     downloadButton.addEventListener('mouseenter', updateDownloadTitle);
     downloadButton.addEventListener('focus', updateDownloadTitle);
@@ -226,6 +229,7 @@ export class AppSidebarLeft extends SidebarSlider {
     rootScope.addEventListener('logging_out', ({accountNumber}) => {
       if(!accountNumber || accountNumber === getCurrentAccount()) forgetDownloads(account(), true);
     });
+    initUploads();
     createRoot(() => {
       let previous = -1;
       createEffect(() => {
@@ -859,9 +863,9 @@ export class AppSidebarLeft extends SidebarSlider {
       },
       verify: () => IS_CALL_SUPPORTED || IS_CONFERENCE_CALL_SUPPORTED
     }, {
-      icon: 'download',
-      text: 'Downloads.Menu',
-      onClick: () => closeTabsBefore(() => this.createTab(AppDownloadCenterTab).open())
+      icon: 'data_transfer_filled',
+      text: 'Transfers.Settings',
+      onClick: () => closeTabsBefore(() => this.createTab(AppDownloadsTab).open())
     }, {
       icon: 'cloud',
       text: 'Drive.Settings',

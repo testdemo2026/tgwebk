@@ -1,3 +1,5 @@
+import {DownloadImportSection} from '@components/sidebarLeft/tabs/downloadImport';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {createSignal, onCleanup, Show} from 'solid-js';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import InlineSelect from '@components/sidebarLeft/tabs/passcodeLock/inlineSelect';
@@ -7,12 +9,13 @@ import Section from '@components/section';
 import {i18n, type LangPackKey} from '@lib/langPack';
 import {downloadModeKey, offerParallelDownload} from '@lib/files/downloadMode';
 import {driveSettingsFor} from '@lib/files/driveSettings';
-import {desktopDirectory, chooseFolder, defaults, desktopDownloads, type DownloadPaths, pickDirectory, readPreferences, savePreferences, tuning, type DownloadPreferences} from '@lib/files/downloadPreferences';
+import {desktopDirectory, chooseFolder, defaults, desktopDownloads, type DownloadPaths, pickDirectory, readPreferences, savePreferences, uploadSettings, tuning, type DownloadPreferences} from '@lib/files/downloadPreferences';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 import rootScope from '@lib/rootScope';
 import formatBytes from '@helpers/formatBytes';
 
 export default function Downloads() {
+  const managers = bindManagersToSession(rootScope.managers);
   const {toastNew} = useHotReloadGuard();
   const user = rootScope.myId;
   const settings = driveSettingsFor(user);
@@ -39,6 +42,7 @@ export default function Downloads() {
     const next = {...previous, ...change};
     setPrefs(next);
     savePreferences(user, next).then(() => {
+      if(prefs() === next) void managers?.apiFileManager?.configureUploads(uploadSettings(next)).catch(failed);
       if(reset) toastNew({langPackKey: 'Downloads.Restored'});
     }).catch(() => {
       if(prefs() === next) setPrefs(previous);
@@ -71,7 +75,7 @@ export default function Downloads() {
     );
   }
 
-  function Option(props: {name: 'resume' | 'skipSame' | 'newestFirst' | 'exclude' | 'group' | 'prefix' | 'rewrite', title: LangPackKey}) {
+  function Option(props: {name: 'uploadMedia' | 'fastUpload' | 'resume' | 'skipSame' | 'newestFirst' | 'exclude' | 'group' | 'prefix' | 'rewrite', title: LangPackKey}) {
     return (
       <Row>
         <Row.CheckboxFieldToggle>
@@ -87,7 +91,8 @@ export default function Downloads() {
     const [open, setOpen] = createSignal(false);
     const options = tuning[props.name].map((value) => ({
       value,
-      label: () => props.name === 'partSize' ? formatBytes(value) : String(value)
+      label: () => props.name === 'partSize' ? formatBytes(value) :
+        props.name === 'uploadRate' ? value ? value + ' MiB/s' : i18n('Transfers.Unlimited') : String(value)
     }));
     return (
       <Row ref={setParent} clickable={() => setOpen(true)}>
@@ -111,7 +116,7 @@ export default function Downloads() {
 
   return (
     <>
-      <Section caption="Downloads.Hint">
+      <Section name="Transfers.Download" caption="Downloads.Hint">
         <Row>
           <Row.CheckboxFieldToggle>
             <CheckboxFieldTsx toggle checked={enabled()} onChange={toggle} disabled={!prefs() && !enabled()} />
@@ -169,6 +174,19 @@ export default function Downloads() {
             />
           </div>
           <Option name="exclude" title="Downloads.Exclude" />
+        </Section>
+        <DownloadImportSection managers={managers} onFolderChange={(destination, destinationPath) =>
+          setPrefs(previous => ({...previous, destination, destinationPath}))} />
+        <Section name="Transfers.Upload" caption="Transfers.MediaHint">
+          <Option name="uploadMedia" title="Transfers.Media" />
+          <Option name="fastUpload" title="Transfers.Fast" />
+          <Show when={prefs().fastUpload}>
+            <Setting title="Transfers.Files" name="uploadFiles" />
+            <Setting title="Transfers.Threads" name="uploadThreads" />
+            <Setting title="Transfers.Pool" name="uploadPool" />
+          </Show>
+          <Setting title="Transfers.Rate" name="uploadRate" />
+          <Setting title="Transfers.Retries" name="uploadRetries" />
         </Section>
         <Section>
           <Row clickable={() => update(defaults, true)}>

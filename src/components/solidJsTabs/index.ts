@@ -3,7 +3,7 @@ import {SuperTabProvider} from '@components/solidJsTabs/superTabProvider';
 import {
   AppAddMembersTab,
   AppChatBackgroundTab,
-  AppDownloadCenterTab,
+  AppDownloadsTab,
   AppDirectMessagesTab,
   AppEditProfileTab,
   AppGeneralSettingsTab,
@@ -26,7 +26,7 @@ SuperTabProvider.allTabs = providedTabs;
 export {providedTabs};
 
 export {
-  AppDownloadCenterTab,
+  AppDownloadsTab,
   AppAddMembersTab,
   AppChatBackgroundTab,
   AppDirectMessagesTab,

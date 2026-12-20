@@ -798,7 +798,7 @@ export default class AppStoriesManager extends AppManager {
   public getPeerStoriesSegments(peerId: PeerId): StoriesSegments | Promise<StoriesSegments> {
     const cache = this.getPeerStoriesCache(peerId);
     if(!cache.loaded) {
-      return callbackify(this.getPeerStories(peerId), () => this.getPeerStoriesSegments(peerId));
+      return callbackify(this.getPeerStories(peerId), ({stories}) => stories.length ? this.getPeerStoriesSegments(peerId) : undefined);
     }
 
     if(!cache.stories.length) {
@@ -1098,13 +1098,17 @@ export default class AppStoriesManager extends AppManager {
       return this.convertPeerStoriesCache(cache);
     }
 
+    const peer = this.appPeersManager.getInputPeerById(peerId);
+    if(peer._ === 'inputPeerChat') {
+      // Basic groups have no stories. An unresolved channel can also look like a basic group, so leave the cache unloaded.
+      return {_: 'peerStories', peer: {_: 'peerChat', chat_id: peer.chat_id}, stories: []};
+    }
+
     const answered = cache.answered;
     const asked = this.askPeerStories();
     return this.apiManager.invokeApiSingleProcess({
       method: 'stories.getPeerStories',
-      params: {
-        peer: this.appPeersManager.getInputPeerById(peerId)
-      },
+      params: {peer},
       // * a request is joined only while nothing newer has come of the peer: one asked anew would otherwise join the
       // * very request it replaces, which waits on it
       options: {cacheKey: `${peerId}_${answered}`},

@@ -249,7 +249,7 @@ const Settings = () => {
   const subTabConfigs: SubTabConfig[] = [
     makeSubTabConfig('bell_filled', 'AccountSettings.Notifications', hotReloadGuard.tabs.AppNotificationsTab, tab),
     makeSubTabConfig('data_filled', 'DataSettings', hotReloadGuard.tabs.AppDataAndStorageTab, tab),
-    makeSubTabConfig('folder_download', 'Downloads.Settings', hotReloadGuard.tabs.AppDownloadsTab, tab),
+    makeSubTabConfig('data_transfer_filled', 'Transfers.Settings', hotReloadGuard.tabs.AppDownloadsTab, tab),
     makeSubTabConfig('cloud', 'Drive.Settings', hotReloadGuard.tabs.AppCloudDrivesTab, tab),
     makeSubTabConfig('key_filled', 'AccountSettings.PrivacyAndSecurity', hotReloadGuard.tabs.AppPrivacyAndSecurityTab, tab),
     makeSubTabConfig('general_filled', 'Telegram.GeneralSettingsViewController', hotReloadGuard.tabs.AppGeneralSettingsTab, tab),

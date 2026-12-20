@@ -17,6 +17,7 @@ export type InvokeApiOptions = Partial<{
   ignoreErrors: true,
   fileDownload: true,
   downloadPool: number,
+  uploadPool: number,
   createNetworker: true,
   singleInRequest: true,
   startMaxLength: number,

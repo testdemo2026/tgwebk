@@ -114,6 +114,8 @@
   margin-inline: auto 0;
 }
 
+.speed + .speed { margin-inline-start: .875rem; }
+
 .speed {
   display: inline-flex;
   align-items: center;
@@ -266,6 +268,14 @@
 }
 
 @media (max-width: 600px) {
+  .popup .speed {
+    font-size: var(--font-size-12);
+    gap: .125rem;
+  }
+  .popup :global(.popup-header) {
+    flex-wrap: wrap;
+    row-gap: .25rem;
+  }
   .switches {
     padding-inline: .5rem;
     button { flex-basis: 33.33%; }

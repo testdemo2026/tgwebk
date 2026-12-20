@@ -1,13 +1,10 @@
 import {batch, createEffect, createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
 import type {AppManagers} from '@lib/managers';
-import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {ButtonMenuToggleTsx} from '@components/buttonMenuToggleTsx';
 import {IconTsx} from '@components/iconTsx';
 import {TransferLine} from '@components/transferLine';
 import driveStyles from '@components/sidebarLeft/tabs/guangya.module.scss';
-import Section from '@components/section';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
-import Row from '@components/rowTsx';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import {cancelDownloads, downloads, forgetDownloads, loadDownloads, totalDownloadSpeed, type DownloadTask} from '@lib/files/activeDownloads';
@@ -20,7 +17,6 @@ import I18n, {i18n, type LangPackKey} from '@lib/langPack';
 import formatBytes from '@helpers/formatBytes';
 import toHHMMSS from '@helpers/string/toHHMMSS';
 import styles from '@components/sidebarLeft/tabs/downloadCenter.module.scss';
-import DownloadImport from '@components/sidebarLeft/tabs/downloadImport';
 
 const labels = {
   waiting: 'Downloads.Queued', active: 'Downloads.Active', paused: 'Downloads.Paused',
@@ -38,82 +34,27 @@ function Control(props: {icon: Icon, label: LangPackKey, run: () => void, bulk?:
   );
 }
 
-export default function DownloadCenter() {
-  const [tab] = useSuperTab();
-  const {tabs} = useHotReloadGuard();
-  const [manifest, setManifest] = createSignal<File>();
-  const [invalid, setInvalid] = createSignal(false);
-  const [dragging, setDragging] = createSignal(false);
-  let input: HTMLInputElement;
-
-  function accept(files: FileList) {
-    if(files?.length !== 1 || !/\.json$/i.test(files[0].name)) {
-      setInvalid(true);
-      return;
-    }
-    setInvalid(false);
-    setManifest(files[0]);
-  }
-
-  return (
-    <Section>
-      <Show when={!manifest()}>
-        <div class={styles.drop} data-download-drop="" data-dragging={dragging()}
-          on:dragenter={(e) => e.stopPropagation()}
-          on:dragover={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            e.dataTransfer.dropEffect = 'copy';
-            setDragging(true);
-          }}
-          on:dragleave={(e) => {
-            e.stopPropagation();
-            if(!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
-          }}
-          on:drop={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setDragging(false);
-            accept(e.dataTransfer.files);
-          }}
-        >
-          <input hidden ref={input} type="file" accept=".json" onChange={() => {
-            if(input.files?.length) accept(input.files);
-            input.value = '';
-          }} />
-          <Row clickable={() => input.click()} tabIndex={0}>
-            <Row.Icon icon="document" />
-            <Row.Title>{i18n('Downloads.Import')}</Row.Title>
-            <Row.Subtitle>{i18n('Downloads.Drop')}</Row.Subtitle>
-          </Row>
-        </div>
-        <Show when={invalid()}>
-          <div class={styles.entry} role="alert">{i18n('Downloads.InvalidDrop')}</div>
-        </Show>
-        <Row clickable={() => tab.slider.createTab(tabs.AppDownloadsTab).open()}>
-          <Row.Icon icon="folder_download" />
-          <Row.Title>{i18n('Downloads.Settings')}</Row.Title>
-        </Row>
-      </Show>
-      <Show when={manifest()} keyed>
-        {(file) => <DownloadImport managers={tab.managers} file={file} close={() => setManifest(undefined)} />}
-      </Show>
-    </Section>
-  );
-}
-
-export function DownloadList(props: {managers: AppManagers, close: () => void, onSpeed?: (speed: number) => void}) {
+export function DownloadList(props: {managers: AppManagers, close: () => void, onSpeed?: (speed: number) => void, onUploadSpeed?: (speed: number) => void}) {
   const {toastNew, appImManager, showPeerPopup} = useHotReloadGuard();
   const user = rootScope.myId;
   const session = getAccountSession();
   void loadDownloads(user);
-  const all = createMemo(() => downloads(user));
+  const [direction, setDirection] = createSignal<boolean>();
+  const transfers = createMemo(() => downloads(user));
+  const all = createMemo(() => transfers().filter(task => direction() === undefined || !!task.data.upload === direction()));
+  const directions: {upload: boolean | undefined, label: LangPackKey}[] = [
+    {upload: undefined, label: 'Transfers.All'},
+    {upload: false, label: 'Transfers.Download'},
+    {upload: true, label: 'Transfers.Upload'}
+  ] as const;
   const active = createMemo(() => all().filter((task) => task.phase() === 'active'));
   const waiting = createMemo(() => all().filter((task) => task.phase() !== 'active' && task.phase() !== 'completed'));
   const completed = createMemo(() => all().filter((task) => task.phase() === 'completed').reverse());
   const [now, setNow] = createSignal(performance.now());
   const [selected, setSelected] = createSignal(new Set<DownloadTask>());
-  const unfinished = createMemo(() => all().filter((task) => task.phase() !== 'completed'));
+  const sending = (task: DownloadTask) => task.data.upload && task.phase() === 'active' &&
+    task.progress().done === task.progress().total && !task.control;
+  const unfinished = createMemo(() => all().filter(task => task.phase() !== 'completed' && !sending(task)));
   const filters = [
     {key: 'all', label: 'Drive.Everything'},
     {key: 'active', label: 'Downloads.ActiveTab'},
@@ -130,7 +71,7 @@ export function DownloadList(props: {managers: AppManagers, close: () => void, o
   });
   const visible = (task: DownloadTask) => filter() === 'all' || task.phase() === filter();
   const scope = createMemo(() => unfinished().filter(visible));
-  const retryable = (task: DownloadTask) => !!(task.retry || task.data.source);
+  const retryable = (task: DownloadTask) => task.data.upload ? !!task.control : !!(task.retry || task.data.source);
   const running = (task: DownloadTask) => task.phase() === 'active' || task.phase() === 'waiting';
   const resumable = (task: DownloadTask) => !running(task) && retryable(task);
   const marked = createMemo(() => scope().filter(task => selected().has(task)));
@@ -162,6 +103,7 @@ export function DownloadList(props: {managers: AppManagers, close: () => void, o
   const resume = async(task: DownloadTask, choose = () => desktopDirectory(user)) => {
     if(isSessionLeaving(session) || !['paused', 'failed'].includes(task.phase())) return;
     if(task.control) return task.control('resume');
+    if(task.data.upload) return;
     const {source, mediaId, fast, prefix, partSize} = task.data;
     if(!task.retry && !source) return;
     task.set('waiting');
@@ -245,10 +187,11 @@ export function DownloadList(props: {managers: AppManagers, close: () => void, o
       <Show when={data.guangyaId}>
         <span class={driveStyles.transferTag} dir="ltr">{'tg->光鸭'}</span>{' '}
       </Show>
-      <span class={driveStyles.transferTag} data-fast={data.fast}>{i18n(data.fast ? 'Downloads.Fast' : 'Downloads.Normal')}</span>
+      <span class={driveStyles.transferTag} data-fast={data.fast}>{i18n(data.upload ? data.fast ? 'Transfers.Fast' : 'Transfers.Upload' : data.fast ? 'Downloads.Fast' : 'Downloads.Normal')}</span>
       {' · '}
       <Show when={!done()}>{percent()}% · {formatBytes(progress().done)} / </Show>
       {formatBytes(progress().total)}
+      <Show when={data.upload && phase() === 'failed'}> · {i18n('Transfers.Failed')}</Show>
       <Show when={speed() > 0}>
         {' · '}{i18n('Downloads.Rate', [formatBytes(speed())])}
         <Show when={progress().total > progress().done}>
@@ -259,34 +202,35 @@ export function DownloadList(props: {managers: AppManagers, close: () => void, o
 
     return (
       <article class={styles.line} data-selected={selected().has(task)}>
-        <Show when={!done()} fallback={<span class={styles.spacer} />}>
+        <Show when={!done() && !sending(task)} fallback={<span class={styles.spacer} />}>
           <label class={styles.check}>
             <CheckboxFieldTsx checked={selected().has(task)} onChange={toggle}
               ref={field => field.input.setAttribute('aria-label', data.name)} />
           </label>
         </Show>
         <TransferLine compact name={data.name} size={progress().total} position={done() ? undefined : progress().done}
-          state={i18n(running() && task.control && progress().done === progress().total ? 'Drive.Uploading' : running() ? 'Downloads.ActiveTab' : phase() === 'failed' ? 'Downloads.FailedTab' : labels[phase()])}
+          state={i18n(data.upload && running() ? progress().done === progress().total ? 'Transfers.Sending' : 'Transfers.Uploading' :
+            running() && task.control && progress().done === progress().total ? 'Drive.Uploading' : running() ? 'Downloads.ActiveTab' : phase() === 'failed' ? 'Downloads.FailedTab' : labels[phase()])}
           tone={done() ? 'done' : phase()} metadata={<Stats />}>
-          <Show when={phase() === 'waiting' && data.fast}>
+          <Show when={phase() === 'waiting' && data.fast && !data.upload}>
             <Control icon="arrow_up" label="Downloads.StartNext" run={() => task.first()} />
           </Show>
-          <Show when={running() || phase() === 'waiting'}>
+          <Show when={!sending(task) && (running() || phase() === 'waiting')}>
             <Control icon="pause_filled" label="Downloads.Pause" run={() => task.pause()} />
           </Show>
           <Show when={resumable(task) && !done()}>
             <Control icon={retryLabel() === 'Downloads.Continue' ? 'play_filled' : 'rotate_right'} label={retryLabel()} run={() => resume(task)} />
           </Show>
-          <Show when={!done()}>
+          <Show when={!done() && !sending(task)}>
             <Control icon="close" label="Downloads.CancelTask" run={() => task.remove()} />
           </Show>
-          <Show when={done() || source}>
+          <Show when={done() || !data.upload && source}>
             <ButtonMenuToggleTsx class={styles.control} direction="bottom-left" floatingDirection="bottom-end"
               buttonOptions={{ariaLabel: 'Drive.More'}}
               buttons={[
-                {icon: 'document', text: 'Downloads.OpenFile', verify: () => done() && !data.guangyaId && !!desktopDownloads && openable, onClick: () => showFile(task, true)},
-                {icon: 'folder', text: 'Downloads.Reveal', verify: () => done() && !data.guangyaId && !!desktopDownloads, onClick: () => showFile(task, false)},
-                {icon: 'message_jump', text: 'Downloads.Source', verify: () => !!source, onClick: jump},
+                {icon: 'document', text: 'Downloads.OpenFile', verify: () => done() && !data.upload && !data.guangyaId && !!desktopDownloads && openable, onClick: () => showFile(task, true)},
+                {icon: 'folder', text: 'Downloads.Reveal', verify: () => done() && !data.upload && !data.guangyaId && !!desktopDownloads, onClick: () => showFile(task, false)},
+                {icon: 'message_jump', text: data.upload ? 'Transfers.Jump' : 'Downloads.Source', verify: () => !!source, onClick: jump},
                 {icon: 'delete', text: 'Downloads.Remove', danger: true, verify: done, onClick: () => task.remove()}
               ]} />
           </Show>
@@ -301,9 +245,20 @@ export function DownloadList(props: {managers: AppManagers, close: () => void, o
   const targets = () => choosing() ? marked() : scope();
   const clearable = () => !choosing() && completed().length > 0 && (filter() === 'all' || filter() === 'completed');
   const failed = () => targets().filter(task => task.phase() === 'failed' && retryable(task));
-  createEffect(() => props.onSpeed?.(totalDownloadSpeed(active(), now())));
+  createEffect(() => props.onSpeed?.(totalDownloadSpeed(transfers().filter(task => !task.data.upload), now())));
+  createEffect(() => props.onUploadSpeed?.(totalDownloadSpeed(transfers().filter(task => task.data.upload), now())));
   return <>
     <div class={styles.overview}>
+      <div class={styles.switches}>
+        <For each={directions}>{item =>
+          <button type="button" aria-pressed={direction() === item.upload} onClick={() => {
+            setDirection(item.upload);
+            setFilter('all');
+          }}>
+            {i18n(item.label)} <small>{transfers().filter(task => item.upload === undefined || !!task.data.upload === item.upload).length}</small>
+          </button>
+        }</For>
+      </div>
       <div class={styles.switches}>
         <For each={filters}>{item =>
           <button type="button" aria-pressed={filter() === item.key} onClick={event => {
@@ -351,7 +306,7 @@ export function DownloadList(props: {managers: AppManagers, close: () => void, o
                 run={() => cancel(targets())} />
             </Show>
             <Show when={clearable()}>
-              <Control bulk icon="delete" label="Downloads.Clear" run={() => forgetDownloads(user)} />
+              <Control bulk icon="delete" label="Downloads.Clear" run={() => forgetDownloads(user, false, direction())} />
             </Show>
           </div>
         </div>
@@ -359,8 +314,8 @@ export function DownloadList(props: {managers: AppManagers, close: () => void, o
     </div>
     <For each={rows()} fallback={
       <div class={styles.empty}>
-        <IconTsx icon="download" />
-        {i18n(filter() === 'all' ? 'Drive.NoDownload' : 'Downloads.NoMatches')}
+        <IconTsx icon="data_transfer_filled" />
+        {i18n(filter() === 'all' ? 'Transfers.Empty' : 'Downloads.NoMatches')}
       </div>
     }>{task => <Entry task={task} />}</For>
   </>;

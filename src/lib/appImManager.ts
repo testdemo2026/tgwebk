@@ -16,6 +16,7 @@ import {logger, LogTypes} from '@lib/logger';
 import rootScope, {BroadcastEvents} from '@lib/rootScope';
 import Chat, {ChatSearchKeys} from '@components/chat/chat';
 import {ChatType} from '@components/chat/chatType';
+import {preferUploadMedia} from '@lib/files/downloadMode';
 import showNewMediaPopup, {canSendNewMedia, getCurrentNewMediaPopup} from '@components/popups/newMedia';
 import MarkupTooltip from '@components/chat/markupTooltip';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
@@ -3625,7 +3626,12 @@ export class AppImManager extends EventListenerBase<{
       return;
     }
 
-    chatInput.willAttachType = attachType || ((MEDIA_MIME_TYPES_SUPPORTED.has(getFileMimeType(files[0])) || isConvertibleMov(files[0])) ? 'media' : 'document');
+    if(!attachType) {
+      const media = MEDIA_MIME_TYPES_SUPPORTED.has(getFileMimeType(files[0])) || isConvertibleMov(files[0]);
+      attachType = media && await preferUploadMedia(rootScope.myId) ? 'media' : 'document';
+      if(isChatGone()) return;
+    }
+    chatInput.willAttachType = attachType;
     showNewMediaPopup(
       chat,
       files,

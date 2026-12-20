@@ -1,3 +1,4 @@
+import Section from '@components/section';
 import {createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import InputSearch from '@components/inputSearch';
@@ -29,7 +30,73 @@ function parseManifest(text: string) {
   return {id: data.id as number, files};
 }
 
-export default function DownloadImport(props: {file: File, managers: AppManagers, close: () => void}) {
+export function DownloadImportSection(props: {
+  managers: AppManagers,
+  onFolderChange?: (destination: FileSystemDirectoryHandle, path: string) => void
+}) {
+  const [manifest, setManifest] = createSignal<File>();
+  const [invalid, setInvalid] = createSignal(false);
+  const [dragging, setDragging] = createSignal(false);
+  let input: HTMLInputElement;
+
+  function accept(files: FileList) {
+    if(files?.length !== 1 || !/\.json$/i.test(files[0].name)) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    setManifest(files[0]);
+  }
+
+  return (
+    <Section>
+      <Show when={!manifest()}>
+        <div class={styles.drop} data-download-drop="" data-dragging={dragging()}
+          on:dragenter={(e) => e.stopPropagation()}
+          on:dragover={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'copy';
+            setDragging(true);
+          }}
+          on:dragleave={(e) => {
+            e.stopPropagation();
+            if(!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
+          }}
+          on:drop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setDragging(false);
+            accept(e.dataTransfer.files);
+          }}
+        >
+          <input hidden ref={input} type="file" accept=".json" onChange={() => {
+            if(input.files?.length) accept(input.files);
+            input.value = '';
+          }} />
+          <Row clickable={() => input.click()} tabIndex={0}>
+            <Row.Icon icon="document" />
+            <Row.Title>{i18n('Downloads.Import')}</Row.Title>
+            <Row.Subtitle>{i18n('Downloads.Drop')}</Row.Subtitle>
+          </Row>
+        </div>
+        <Show when={invalid()}>
+          <div class={styles.entry} role="alert">{i18n('Downloads.InvalidDrop')}</div>
+        </Show>
+      </Show>
+      <Show when={manifest()} keyed>
+        {(file) => <DownloadImport managers={props.managers} onFolderChange={props.onFolderChange} file={file} close={() => setManifest(undefined)} />}
+      </Show>
+    </Section>
+  );
+}
+
+function DownloadImport(props: {
+  file: File,
+  managers: AppManagers,
+  onFolderChange?: (destination: FileSystemDirectoryHandle, path: string) => void,
+  close: () => void
+}) {
   const {managers} = props;
   const session = getManagersSession(managers);
   const user = rootScope.myId;
@@ -163,6 +230,7 @@ export default function DownloadImport(props: {file: File, managers: AppManagers
         const latest = await readPreferences(user);
         if(stopped()) return;
         await savePreferences(user, {...latest, destination: options.destination, destinationPath: options.destinationPath});
+        if(!stopped()) props.onFolderChange?.(options.destination, options.destinationPath);
       }
       if(stopped()) return;
       appDownloadManager.downloadBatch(selected(), options);

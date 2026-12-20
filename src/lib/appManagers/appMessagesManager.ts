@@ -3795,7 +3795,10 @@ export class AppMessagesManager extends AppManager {
           if(!uploaded || message?.error) {
             uploaded = false;
 
-            uploadPromise = this.apiFileManager.upload({file, fileName: uploadingFileName});
+            uploadPromise = this.apiFileManager.upload({
+              file, fileName: uploadingFileName,
+              source: activeEphemeralContext ? undefined : {peerId, mid: message.mid, name: (file as File).name || apiFileName}
+            });
             uploadPromise.catch((err) => {
               if(uploaded) {
                 return;

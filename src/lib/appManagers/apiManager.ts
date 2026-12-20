@@ -664,6 +664,7 @@ export class ApiManager extends ApiManagerMethods {
     const networkers = cache[dcId];
     const maxNetworkers = connectionType === 'client' || transportType === 'https' ?
       1 :
+      options.fileUpload && options.uploadPool ? clamp(options.uploadPool, 1, 8) :
       options.fileDownload && options.downloadPool ?
         clamp(options.downloadPool, 1, 16) :
         (this.rootScope.premium ? PREMIUM_FILE_NETWORKERS_COUNT : REGULAR_FILE_NETWORKERS_COUNT);

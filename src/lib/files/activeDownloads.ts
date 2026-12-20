@@ -9,6 +9,7 @@ type RecordData = {
   name: string,
   size: number,
   mediaId: string,
+  upload?: boolean,
   guangyaId?: string,
   source?: DownloadMediaOptions['source'],
   prefix?: string,
@@ -62,7 +63,7 @@ export function loadDownloads(user: PeerId) {
     const rows = await downloadHistory.read<RecordData>(historyKey(user));
     if(!rows || histories.get(user) !== loading) return;
     const restored = rows.map((row) => new DownloadTask(user, {
-      ...row, phase: row.phase === 'completed' ? 'completed' : 'paused'
+      ...row, phase: row.phase === 'completed' ? 'completed' : row.upload ? 'failed' : 'paused'
     }));
     setTasks((list) => [...restored, ...list]);
   }).catch(noop);
@@ -96,7 +97,7 @@ export function cancelDownloads(user: PeerId, selection: DownloadTask[]) {
   persist(user);
 }
 
-export function forgetDownloads(user: PeerId, logout = false) {
+export function forgetDownloads(user: PeerId, logout = false, upload?: boolean) {
   if(logout) {
     setLinked(list => list.filter(task => task.user !== user));
     downloads(user).forEach((task) => task.pause());
@@ -106,7 +107,11 @@ export function forgetDownloads(user: PeerId, logout = false) {
     import('@lib/files/downloadPreferences').then(({downloadHistory}) =>
       downloadHistory.write(historyKey(user), [])).catch(noop);
   }
-  setTasks((list) => list.filter((task) => task.user !== user || (!logout && task.phase() !== 'completed')));
+  setTasks(list => list.filter(task => {
+    if(task.user !== user) return true;
+    if(logout) return false;
+    return task.phase() !== 'completed' || (upload !== undefined && !!task.data.upload !== upload);
+  }));
   if(!logout) persist(user);
 }
 
@@ -141,7 +146,7 @@ export class DownloadTask {
       this.transfer = undefined;
       setTasks((list) => {
         const other = list.filter((task) => task !== this);
-        const expired = new Set(other.filter((task) => task.user === this.user && task.phase() === 'completed').slice(0, -99));
+        const expired = new Set(other.filter((task) => task.user === this.user && !!task.data.upload === !!this.data.upload && task.phase() === 'completed').slice(0, -99));
         return [...other.filter((task) => !expired.has(task)), this];
       });
     }
@@ -153,15 +158,19 @@ export class DownloadTask {
     this.stats[1]({done, total: this.data.size, speed, at: performance.now()});
   }
 
-  public start() {
+  public start(done = 0) {
     this.lastTime = performance.now();
-    this.previous = this.rate = 0;
-    this.stats[1]({done: 0, total: this.data.size, speed: 0, at: this.lastTime});
+    this.previous = done;
+    this.rate = 0;
+    this.stats[1]({done, total: this.data.size, speed: 0, at: this.lastTime});
     this.set('active');
   }
 
   public update({done, total, reused}: Progress, at = performance.now()) {
-    if(this.phase() !== 'active') return;
+    if(this.phase() !== 'active') {
+      if(this.data.upload && this.phase() === 'paused') this.sync('paused', done, 0);
+      return;
+    }
     const received = done - (reused || 0);
     const elapsed = at - this.lastTime;
     if(elapsed >= 400) {
@@ -177,6 +186,7 @@ export class DownloadTask {
   public pause() {
     if(this.phase() !== 'active' && this.phase() !== 'waiting') return;
     if(this.control) return this.control('pause');
+    if(this.data.upload) return;
     this.set('paused');
     this.transfer?.cancel?.();
     this.transfer = undefined;
@@ -233,7 +243,8 @@ export function finishLinkedDownload(user: PeerId, file: LinkedFile) {
 
 export function registerDownload(user: PeerId, data: Omit<RecordData, 'phase' | 'done'>) {
   void loadDownloads(user);
-  const interrupted = downloads(user).find((task) =>
+  const interrupted = !data.upload && downloads(user).find((task) =>
+    !task.data.upload &&
     (task.phase() === 'paused' || task.phase() === 'failed') &&
     task.data.mediaId === data.mediaId && task.data.fast === data.fast &&
     task.data.source?.peerId === data.source?.peerId && task.data.source?.mid === data.source?.mid);

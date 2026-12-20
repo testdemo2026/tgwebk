@@ -1,9 +1,15 @@
+import {uploadDefaults, type UploadSettings} from '@appManagers/utils/upload/uploadQueue';
 import {driveSettingsFor} from '@lib/files/driveSettings';
 import {downloadModeKey} from '@lib/files/downloadMode';
 import IDBStorage from '@lib/files/idb';
 import {MIB} from '@appManagers/utils/download/parallelDownload';
 
 export const tuning = {
+  uploadFiles: [1, 2, 3, 4, 6, 8],
+  uploadThreads: [1, 2, 4, 8, 12, 16, 24, 32],
+  uploadPool: [1, 2, 3, 4, 6, 8],
+  uploadRate: [0, 1, 2, 4, 8, 16, 32],
+  uploadRetries: [0, 1, 2, 3, 5],
   threads: [1, 2, 4, 8, 16],
   tasks: [1, 2, 3, 4, 8],
   pool: [1, 2, 4, 8, 16],
@@ -11,7 +17,8 @@ export const tuning = {
   partSize: [MIB / 4, MIB / 2, MIB]
 };
 
-export type DownloadPreferences = Record<keyof typeof tuning, number> & {
+export type DownloadPreferences = UploadSettings & Record<keyof typeof tuning, number> & {
+  uploadMedia: boolean,
   destination?: FileSystemDirectoryHandle,
   cache?: FileSystemDirectoryHandle,
   cacheId?: string,
@@ -27,7 +34,13 @@ export type DownloadPreferences = Record<keyof typeof tuning, number> & {
   exclude: boolean
 };
 
+// Only pass numeric limits and flags across the worker boundary, never folder handles.
+export function uploadSettings({fastUpload, uploadFiles, uploadThreads, uploadPool, uploadRate, uploadRetries}: UploadSettings): UploadSettings {
+  return {fastUpload, uploadFiles, uploadThreads, uploadPool, uploadRate, uploadRetries};
+}
+
 export const defaults: DownloadPreferences = {
+  ...uploadDefaults, uploadMedia: true,
   threads: 8, tasks: 2, partSize: MIB, pool: 8, delay: 0,
   resume: true, skipSame: false, newestFirst: false, group: false, rewrite: false, prefix: true, extensions: '', exclude: false
 };

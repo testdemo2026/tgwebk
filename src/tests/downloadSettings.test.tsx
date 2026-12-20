@@ -44,6 +44,10 @@ describe('download settings', () => {
       expect(offerParallelDownload(rootScope.myId)).toBe(true);
       expect(container.querySelectorAll('bdi')).toHaveLength(2);
       expect(container.textContent).toContain(String(defaults.threads));
+      expect(container.querySelector('[data-download-drop]')).toBeTruthy();
+      expect(container.textContent).toContain('Transfers.Fast');
+      expect(container.textContent).toContain('Downloads.Enable');
+      expect(container.querySelector('article, progress')).toBeNull();
     } finally {
       dispose();
     }

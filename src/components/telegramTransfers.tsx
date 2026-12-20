@@ -210,7 +210,7 @@ export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: Transf
   async function submit() {
     const result = await enqueue(call, props.files, {...settings, telegramStream: stream(), telegramDedup: !force()}, path());
     props.dialog?.close();
-    toast('已加入 ' + (props.files.length - result.skipped) + ' 项，跳过 ' + result.skipped + ' 项。可在下载中心查看。');
+    toast('已加入 ' + (props.files.length - result.skipped) + ' 项，跳过 ' + result.skipped + ' 项。可在传输中心查看。');
   }
   async function saveFolder() {
     await call({action: 'identity'});

@@ -30,6 +30,7 @@ import Modes from '@config/modes';
 import ChatRecording from '@components/chat/recording/chatRecording';
 import {ButtonMenuItemOptions, ButtonMenuItemOptionsVerifiable, ButtonMenuSync} from '@components/buttonMenu';
 import emoticonsDropdown, {EmoticonsDropdown} from '@components/emoticonsDropdown';
+import {preferUploadMedia} from '@lib/files/downloadMode';
 import showNewMediaPopup, {getCurrentNewMediaPopup} from '@components/popups/newMedia';
 import {toast, toastNew} from '@components/toast';
 import {
@@ -1549,6 +1550,11 @@ export default class ChatInput {
       verify: () => canUploadAsWhenEditing({asWhat: 'document', message: this.editMessage})
       // verify: () => this.chat.canSend('send_docs')
     }, {
+      icon: 'folder_upload',
+      text: 'Transfers.Folder',
+      onClick: () => this.openAttachmentPicker('folder'),
+      verify: () => !this.editMsgId && !this.ephemeralComposer && !this.isWelcomeComposer && 'webkitdirectory' in this.fileInput
+    }, {
       icon: 'note',
       text: 'SharedMusicTab2',
       onClick: async() => {
@@ -2252,6 +2258,7 @@ export default class ChatInput {
     this.richMediaInsertSelection = undefined;
     this.richMediaItemAction = undefined;
     this.fileInput.multiple = true;
+    this.fileInput.removeAttribute('webkitdirectory');
     this.fileInput.value = '';
     this.fileSelectionPromise?.resolve(files);
     if(!files.length) return;
@@ -2301,7 +2308,7 @@ export default class ChatInput {
   public onAttachClick = this.openAttachmentPicker.bind(this);
 
   private async openAttachmentPicker(
-    documents?: boolean,
+    documents?: boolean | 'folder',
     photos?: boolean,
     videos?: boolean,
     richMediaInsertSelection?: ReturnType<ChatInputEditor['captureSelection']>,
@@ -2339,6 +2346,10 @@ export default class ChatInput {
     }
     if(!(await this.checkWelcomeMessagesLimit()) || !isCurrent()) return;
 
+    const folder = documents === 'folder';
+    const folderMedia = folder && await preferUploadMedia(rootScope.myId);
+    if(!isCurrent()) return;
+    this.fileInput.toggleAttribute('webkitdirectory', folder);
     this.fileSelectionPromise?.resolve([]);
     const promise = this.fileSelectionPromise = deferredPromise();
     this.fileSelectionIsCurrent = isCurrent;
@@ -2370,7 +2381,7 @@ export default class ChatInput {
 
     if(documents) {
       this.fileInput.removeAttribute('accept');
-      this.willAttachType = 'document';
+      this.willAttachType = folderMedia ? 'media' : 'document';
     } else {
       const accept = [...new Set([
         ...(photos ? IMAGE_MIME_TYPES_SUPPORTED : []),

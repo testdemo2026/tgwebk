@@ -5,6 +5,7 @@
  * https://github.com/zhukov/webogram/blob/master/LICENSE
  */
 
+import UploadQueue, {type UploadSettings} from '@appManagers/utils/upload/uploadQueue';
 import type {ReferenceBytes} from '@lib/storages/references';
 import Modes from '@config/modes';
 import LIMIT_DEFAULTS from '@config/limitDefaults';
@@ -99,7 +100,6 @@ export type MyUploadFile = UploadFile.uploadFile | UploadWebFile.uploadWebFile;
 //   originalPayload: ReferenceBytes
 // };
 
-const DO_NOT_UPLOAD_FILES = false;
 const PREPARE_CACHE = false;
 
 const MAX_DOWNLOAD_FILE_PART_SIZE = 1 * 1024 * 1024;
@@ -1240,14 +1240,33 @@ export class ApiFileManager extends AppManager {
     return this.getFileStorage().delete(fileName);
   }
 
-  public upload({file, fileName}: {file: Blob | File, fileName?: string}) {
+  private uploadQueue: UploadQueue;
+
+  private get uploads() {
+    return this.uploadQueue ??= new UploadQueue();
+  }
+
+  public configureUploads(settings: UploadSettings) {
+    this.uploads.configure(settings);
+  }
+
+  public controlUpload(id: string, action: 'pause' | 'resume' | 'cancel') {
+    if(action === 'cancel') return this.cancelDownload(id);
+    this.uploads.control(id, action);
+  }
+
+  public upload({file, fileName, source}: {
+    file: Blob | File,
+    fileName?: string,
+    source?: {peerId: PeerId, mid: number, name: string}
+  }) {
     fileName ||= getFileNameForUpload(file);
 
     const fileSize = file.size;
     const isBigFile = fileSize >= 10485760;
-    const partSize = this.getLimitPart(fileSize, true);
-    const activeDelta = this.getDelta(partSize);
-    const totalParts = DO_NOT_UPLOAD_FILES ? 0 : Math.ceil(fileSize / partSize);
+    const {fastUpload, uploadPool} = this.uploads.settings;
+    const partSize = fastUpload && fileSize >= 1024 * 1024 ? MAX_UPLOAD_FILE_PART_SIZE : this.getLimitPart(fileSize, true);
+    const totalParts = Math.ceil(fileSize / partSize);
     const fileId = randomLong();
     const resultInputFile: InputFile = {
       _: isBigFile ? 'inputFileBig' : 'inputFile',
@@ -1264,88 +1283,23 @@ export class ApiFileManager extends AppManager {
     }
 
     // * no bytes, no part to send (the server takes no empty one), and nothing would ever settle the upload
-    if(!fileSize && !DO_NOT_UPLOAD_FILES) {
+    if(!fileSize) {
       deferred.reject(makeError('FILE_EMPTY'));
       return deferred;
     }
 
-    let canceled = false, resolved = false;
-    let errorHandler = (error: ApiError) => {
-      if(error?.type !== 'UPLOAD_CANCELED') {
-        this.log.error('up error', error);
-      }
-
-      deferred.reject(error);
-      canceled = true;
-      errorHandler = noop;
+    const state = (phase: 'waiting' | 'active' | 'paused' | 'failed' | 'cancelled' | 'sending') => {
+      if(source) this.rootScope.dispatchEvent('upload_state', {id: fileName, size: fileSize, fast: fastUpload, ...source, phase});
     };
-
+    // Non-message callers may reuse literal filenames (avatars, logs).
+    const jobId = source ? fileName : String(fileId);
+    let done = 0;
     const method = isBigFile ? 'upload.saveBigFilePart' : 'upload.saveFilePart';
-    const id = this.tempId++;
-
-    const self = this;
-    function* generator() {
-      let _part = 0, doneParts = 0;
-      for(let offset = 0; offset < fileSize; offset += partSize) {
-        const part = _part++; // 0, 1
-        yield self.downloadRequest({
-          dcId: 'upload',
-          id,
-          cb: async() => {
-            checkCancel();
-
-            const blob = file.slice(offset, offset + partSize);
-            const buffer = await readBlobAsArrayBuffer(blob);
-            checkCancel();
-
-            self.debug && self.log(
-              'Upload file part, isBig:',
-              isBigFile,
-              part,
-              buffer.byteLength,
-              new Uint8Array(buffer).length,
-              new Uint8Array(buffer).slice().length
-            );
-
-            return self.apiManager.invokeApi(method, {
-              file_id: fileId,
-              file_part: part,
-              file_total_parts: totalParts,
-              bytes: buffer
-            } as any, {
-              fileUpload: true,
-              gzipCompress: isAlreadyCompressed(file.type) ? undefined : true
-            }).then(() => {
-              if(canceled) {
-                return;
-              }
-
-              ++doneParts;
-              const progress: Progress = {done: Math.min(doneParts * partSize, fileSize), offset, total: fileSize, fileName};
-              deferred.notify(progress);
-
-              if(doneParts >= totalParts) {
-                deferred.resolve(resultInputFile);
-                resolved = true;
-              }
-            }, errorHandler);
-          },
-          activeDelta
-        }).catch(errorHandler);
-      }
-    }
-
-    const checkCancel = () => {
-      if(canceled) {
-        throw makeError('UPLOAD_CANCELED');
-      }
-    };
-
     deferred.cancel = () => {
-      if(!canceled && !resolved) {
-        canceled = true;
-        errorHandler(makeError('UPLOAD_CANCELED'));
-      }
+      if(deferred.isRejected || deferred.isFulfilled) return;
+      this.uploads.control(jobId, 'cancel');
+      state('cancelled');
+      deferred.reject(makeError('UPLOAD_CANCELED'));
     };
 
     deferred.notify = (progress: Progress) => {
@@ -1362,19 +1316,36 @@ export class ApiFileManager extends AppManager {
 
     this.uploadPromises[fileName] = deferred;
 
-    const it = generator();
-    const process = () => {
-      if(canceled) return;
-      const r = it.next();
-      if(r.done || canceled) return;
-      (r.value as Promise<void>).then(process);
-    };
-
-    const maxRequests = Infinity;
-    for(let i = 0, length = Math.min(maxRequests, totalParts); i < length; ++i) {
-      process();
-    }
-
+    this.uploads.add({
+      id: jobId, size: fileSize, parts: totalParts, partSize, state,
+      run: async(part) => {
+        const offset = part * partSize;
+        const buffer = await readBlobAsArrayBuffer(file.slice(offset, offset + partSize));
+        if(deferred.isRejected) return;
+        const accepted = await this.apiManager.invokeApi(method, {
+          file_id: fileId,
+          file_part: part,
+          file_total_parts: totalParts,
+          bytes: buffer
+        } as any, {
+          fileUpload: true,
+          uploadPool: fastUpload ? uploadPool : undefined,
+          gzipCompress: isAlreadyCompressed(file.type) ? undefined : true
+        });
+        if(deferred.isRejected) return;
+        if(!accepted) throw makeError('UPLOAD_PART_FAILED');
+        done += Math.min(partSize, fileSize - offset);
+        deferred.notify({done, offset, total: fileSize, fileName});
+      },
+      complete: () => {
+        state('sending');
+        deferred.resolve(resultInputFile);
+      },
+      fail: (error) => {
+        state('failed');
+        deferred.reject(error);
+      }
+    });
     return deferred;
   }
 }

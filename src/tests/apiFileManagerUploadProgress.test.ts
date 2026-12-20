@@ -4,6 +4,24 @@ import {AppMessagesManager} from '@appManagers/appMessagesManager';
 import type {Progress} from '@lib/appDownloadManager';
 
 describe('ApiFileManager.upload progress', () => {
+  it('counts the exact tail when it is acknowledged before full-size slices', async() => {
+    const {manager} = makeUploadFileManager();
+    const pending = new Map<number, () => void>();
+    const invokeApi = vi.fn((_: string, {file_part}: {file_part: number}) =>
+      new Promise<boolean>(resolve => pending.set(file_part, () => resolve(true))));
+    Object.assign(manager, {apiManager: {invokeApi}});
+    const file = new Blob([new Uint8Array(1024 * 1024 + 7)]);
+    const upload = manager.upload({file, fileName: 'out-of-order'});
+    const done: number[] = [];
+    upload.addNotifyListener((progress: Progress) => done.push(progress.done));
+    await vi.waitFor(() => expect(pending.size).toBe(3));
+    pending.get(2)();
+    pending.get(0)();
+    pending.get(1)();
+    await upload;
+    expect(done).toEqual([7, 524295, file.size]);
+  });
+
   it('tells the upload\'s listeners how far it has gone, as well as the tabs', async() => {
     const {manager, dispatchEvent} = makeUploadFileManager();
     // two parts of 64 KB: the part size of a file this small

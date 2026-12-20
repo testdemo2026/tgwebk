@@ -214,6 +214,7 @@ export type BroadcastEvents = {
   'emoji_recent': {emoji: AppEmoji, deleted?: boolean},
   'emoji_variant': {baseEmoji: string, emoji: string, tone: 0 | 1 | 2 | 3 | 4 | 5},
 
+  'upload_state': {id: string, name: string, size: number, fast: boolean, peerId: PeerId, mid: number, phase: 'waiting' | 'active' | 'paused' | 'failed' | 'cancelled' | 'sending'},
   'download_progress': Progress,
   'document_downloading': DocId,
   'document_downloaded': DocId,

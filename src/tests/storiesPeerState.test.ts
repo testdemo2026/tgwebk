@@ -241,6 +241,25 @@ describe('how far the stories of every peer are read', () => {
 });
 
 describe('what the peers on screen have in stories', () => {
+  it('skips story previews and avatar segments for basic groups without masking a channel resolved later', async() => {
+    const {manager, sent} = withServer(() => ({
+      _: 'stories.peerStories', stories: peerStories(channelPeer, [story(7)], 0), chats: [], users: []
+    }));
+    const input = vi.spyOn(manager['appPeersManager'], 'getInputPeerById');
+    const chatId = channelPeer.toChatId();
+    input.mockReturnValue({_: 'inputPeerChat', chat_id: chatId});
+
+    expect(await manager.getPeerStories(channelPeer)).toMatchObject({
+      peer: {_: 'peerChat', chat_id: chatId}, stories: []
+    });
+    expect(await manager.getPeerStoriesSegments(channelPeer)).toBeUndefined();
+    expect(sent).toEqual([]);
+
+    input.mockReturnValue({_: 'inputPeerChannel', channel_id: chatId, access_hash: '123'});
+    expect((await manager.getPeerStories(channelPeer)).stories.map(({id}) => id)).toEqual([7]);
+    expect(sent.map(({method}) => method)).toEqual(['stories.getPeerStories']);
+  });
+
   it('is asked of the server once an interval, for the peers the feed does not follow, up to 100 a request', async() => {
     const {manager, sent, peers} = withServer((method, params) => params.id.map(() => recent()));
     const many: PeerId[] = [];

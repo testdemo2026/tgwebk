@@ -11,3 +11,12 @@ export function offerParallelDownload(user: PeerId) {
     return false;
   }
 }
+
+export async function preferUploadMedia(user: PeerId) {
+  try {
+    const {readPreferences} = await import('@lib/files/downloadPreferences');
+    return (await readPreferences(user)).uploadMedia;
+  } catch{
+    return true;
+  }
+}

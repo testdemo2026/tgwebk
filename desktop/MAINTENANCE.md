@@ -57,6 +57,12 @@ git diff --cached --check
 
 ## 验证与生成发行包
 
+桌面版把 Vite 生成的前端和必要的静态文件放入 `app/resources/app.asar`，运行时通过 `tweb://app/` 读取。保留 Chromium 的语言包、媒体和图形组件，以及 Electron、Chromium、光鸭和上游项目的许可证。
+
+`scripts/public-assets.cjs` 只从共享 `public/` 补充运行资源。这里有旧网站构建，不能把整个目录复制到桌面包。脚本检查当前 JS、CSS 和 HTML 的静态引用，额外保留按名称加载的媒体封面、支付图标、表情、反应动画、语音 Worker 和当前 Web K 版本的更新说明。新增动态路径时同步更新规则和 `tests/publicAssets.test.cjs`。保留 `desktop/web/` 中供构建检查使用的源映射，electron-builder 将它们排除在发行包外。
+
+核对发行内容时请同时检查 ZIP 和内部的 `app.asar`。ZIP 中没有散落的图片不代表表情被删除。统计文件数时按 ZIP 的文件条目计，跳过目录，分别比较 ZIP 字节数和所有文件解压后的字节数。
+
 ```cmd
 npm --prefix desktop test
 pnpm exec oxlint desktop

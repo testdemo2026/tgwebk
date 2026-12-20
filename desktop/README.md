@@ -45,18 +45,18 @@ npm --prefix desktop start
 npm --prefix desktop run dist
 ```
 
-输出为 `desktop/release/tgwebk-0.2.19-x64-Folder-Portable.zip`。
+输出为 `desktop/release/tgwebk-0.2.20-x64-Folder-Portable.zip`。
 请完整解压 ZIP 到可写目录，再运行根目录 `tgwebk.exe`；不要从压缩软件内直接运行。
 目录结构：
 
 ```text
-tgwebk-0.2.19-Portable/
+tgwebk-0.2.20-Portable/
   tgwebk.exe       # 带原图标的启动器，先设置环境再启动 Electron
   app/                   # Electron 和前端资源，运行时无需再解压
-  TWeb Desktop Data/     # 登录数据、缓存、Temp、Logs、CrashDumps、System
-  Downloads/             # 默认下载位置，同名文件自动编号
   PORTABLE.txt
 ```
+
+首次运行会创建 `TWeb Desktop Data/` 和 `Downloads/`。登录数据、缓存、系统日志和崩溃转储保存在前者，下载文件默认保存在后者。两个目录均不随 ZIP 分发。
 
 在「设置 → 传输设置」中打开高速下载后，保存 Telegram 媒体时可选择下载方式。
 桌面端显示下载和缓存的完整路径。「恢复默认目录」只重置两个目录，不删除已有文件。
@@ -83,6 +83,8 @@ tgwebk-0.2.19-Portable/
 上传和下载列表按文件名、大小、状态分栏。将鼠标移到任务行可查看保存路径并操作任务。当前列表为空时只显示空任务提示。侧栏传输角标汇总上传和下载中的活动任务，不计入暂停、失败和已完成记录。
 
 ### 便携版数据与升级
+
+请从解压目录顶层的 `tgwebk.exe` 启动。要让应用数据留在其他盘，请先将整个便携目录解压到该盘的可写位置。启动器会在 Electron 启动前指定用户资料、磁盘缓存、临时文件、日志和崩溃转储路径。请勿将数据目录和默认下载目录设为目录链接。用户明确选择的下载、导出和外部缓存目录仍会生效。系统和驱动自行写入的记录不受应用控制。
 
 `TWeb Desktop Data` 和 `Downloads` 在首次运行时创建。移动应用时一起移动整个文件夹。
 更新时只替换启动器和 app，保留 `TWeb Desktop Data` 和 `Downloads`。
@@ -144,7 +146,7 @@ npm --prefix desktop run dev
 
 - `main.cjs` 管窗口、单实例、权限和链接；渲染器不提供 Node.js 或 IPC 接口，开启 sandbox、contextIsolation、webSecurity。
 - 正式运行通过固定的 `tweb://app/` 安全标准协议加载本地构建，支持 fetch、ServiceWorker 和 SharedWorker，不占用本机 HTTP 端口。
-- Web 资源只有 `desktop/web/`，不把仓库、环境文件、预览登录凭据打进安装包。
+- 开发时从 `desktop/web/` 加载本地构建。便携版从 `app/resources/app.asar` 读取相同的前端文件和离线表情。打包规则见 [维护说明](MAINTENANCE.md)。
 - 启动器在 Electron 进程创建前将 TEMP / TMP / TMPDIR、APPDATA / LOCALAPPDATA 和 Chromium 日志位置改到本目录；程序再次在 ready 前设置 appData、userData、sessionData、temp、logs、crashDumps 和 downloads，以及磁盘缓存、崩溃转储和日志命令行路径。
 - 登录数据和会话缓存保存在 `TWeb Desktop Data/`；Telegram 普通下载、高速下载和光鸭云盘按 Telegram 账号共享下载目录。关闭「设为默认下载目录」时，每次下载由 Windows 选择目录，同一批次只选择一次。开启后使用已设置的目录，未自定义时使用便携版的 Downloads。旧版本自定义目录首次使用时需通过系统选择器确认。网页内部的 OPFS、IndexedDB 等仍属于会话数据。
 - 正式包只显示外链 URL，不自动启动其他程序，避免外部浏览器产生不可控写入；开发模式仍可确认后打开链接。摄像头、麦克风、通知等权限只接受主窗口主框架的请求。第三方框架不获授权。

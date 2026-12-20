@@ -27,18 +27,36 @@ internal static class PortableLauncher {
       string temp = Path.Combine(data, "Temp");
       string roaming = Path.Combine(data, "System", "Roaming");
       string local = Path.Combine(data, "System", "Local");
+      string home = Path.Combine(data, "System", "Profile");
       string logs = Path.Combine(data, "Logs");
-      foreach(string directory in new[] {temp, roaming, local, logs}) Directory.CreateDirectory(directory);
+      string logFile = Path.Combine(logs, "chromium.log");
+      string dumps = Path.Combine(data, "CrashDumps");
+      string cache = Path.Combine(data, "Cache");
+      foreach(string directory in new[] {data, Path.Combine(data, "System"), temp, roaming, local, home, logs, dumps, cache, Path.Combine(root, "Downloads")}) {
+        var info = Directory.CreateDirectory(directory);
+        if((info.Attributes & FileAttributes.ReparsePoint) != 0)
+          throw new IOException("Portable storage cannot use directory links: " + directory);
+      }
       var start = new ProcessStartInfo(Path.Combine(root, "app", "tgwebk.exe"));
       start.UseShellExecute = false;
       start.WorkingDirectory = root;
-      start.Arguments = string.Join(" ", Array.ConvertAll(args, Quote));
+      // Chromium can initialize storage before main.cjs runs.
+      var paths = new[] {"--user-data-dir=" + data, "--disk-cache-dir=" + cache,
+        "--crash-dumps-dir=" + dumps, "--log-file=" + logFile};
+      start.Arguments = string.Join(" ", Array.ConvertAll(paths, Quote)) + " " +
+        string.Join(" ", Array.ConvertAll(args, Quote));
       start.EnvironmentVariables["TEMP"] = temp;
       start.EnvironmentVariables["TMP"] = temp;
       start.EnvironmentVariables["TMPDIR"] = temp;
       start.EnvironmentVariables["APPDATA"] = roaming;
       start.EnvironmentVariables["LOCALAPPDATA"] = local;
-      start.EnvironmentVariables["CHROME_LOG_FILE"] = Path.Combine(logs, "chromium.log");
+      start.EnvironmentVariables["HOME"] = home;
+      start.EnvironmentVariables["USERPROFILE"] = home;
+      string drive = Path.GetPathRoot(home).TrimEnd('\\');
+      start.EnvironmentVariables["HOMEDRIVE"] = drive;
+      start.EnvironmentVariables["HOMEPATH"] = home.Substring(drive.Length);
+      start.EnvironmentVariables["CHROME_LOG_FILE"] = logFile;
+      start.EnvironmentVariables["ELECTRON_LOG_FILE"] = logFile;
       start.EnvironmentVariables.Remove("ELECTRON_RUN_AS_NODE");
       using(var process = Process.Start(start)) {
         process.WaitForExit();

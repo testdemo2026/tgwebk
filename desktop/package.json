@@ -1,6 +1,6 @@
 {
   "name": "tgwebk",
-  "version": "0.2.19",
+  "version": "0.2.20",
   "private": true,
   "description": "tgwebk desktop client",
   "author": "tweb desktop contributors",
@@ -25,9 +25,10 @@
     "appId": "org.tweb.desktop",
     "productName": "tgwebk",
     "directories": {"output": "release"},
-    "files": ["main.cjs", "drive/**/*", "downloads-preload.cjs", "paths.cjs", "storage.cjs", "windowLifecycle.cjs", "package.json", "assets/icon.ico"],
+    "files": ["main.cjs", "drive/*.cjs", "drive/LICENSE", "downloads-preload.cjs", "paths.cjs", "storage.cjs", "windowLifecycle.cjs", "package.json", "assets/icon.ico",
+      "web/**/*", "!web/**/*.map", "!web/**/*.log", "!web/**/__desktop_regression__/**"
+    ],
     "extraResources": [
-      {"from": "web", "to": "web", "filter": ["**/*", "!**/*.map"]},
       {"from": "../LICENSE", "to": "LICENSE.tweb"}
     ],
     "win": {"icon": "assets/icon.ico"}

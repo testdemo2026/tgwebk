@@ -1,11 +1,22 @@
 const path = require('node:path');
-const {existsSync, mkdirSync, accessSync, constants} = require('node:fs');
+const {existsSync, mkdirSync, lstatSync, accessSync, constants} = require('node:fs');
+
+function prepareDirectory(directory) {
+  if(lstatSync(directory, {throwIfNoEntry: false})?.isSymbolicLink()) {
+    throw new Error('便携版数据目录不能使用目录链接：' + directory);
+  }
+  mkdirSync(directory, {recursive: true});
+  accessSync(directory, constants.W_OK);
+}
 
 function configureStorage(app) {
   // Packaged runtime lives in <portable folder>/app/. Never fall back to AppData.
   const root = app.isPackaged ? path.resolve(path.dirname(process.execPath), '..') : path.resolve(__dirname, 'release/dev-data');
   const data = path.join(root, 'TWeb Desktop Data');
+  const local = path.join(data, 'System/Local');
+  const cache = path.join(data, 'Cache');
   const paths = {
+    home: path.join(data, 'System/Profile'),
     appData: path.join(data, 'System/Roaming'),
     userData: data,
     sessionData: data,
@@ -14,21 +25,23 @@ function configureStorage(app) {
     crashDumps: path.join(data, 'CrashDumps'),
     downloads: path.join(root, 'Downloads')
   };
-  for(const directory of Object.values(paths)) {
-    mkdirSync(directory, {recursive: true});
-    accessSync(directory, constants.W_OK);
-  }
-  const local = path.join(data, 'System/Local');
-  mkdirSync(local, {recursive: true});
+  // Check parent directories before creating children, also for a direct Electron launch.
+  const directories = new Set([data, path.join(data, 'System'), local, cache, ...Object.values(paths)]);
+  for(const directory of directories) prepareDirectory(directory);
   process.chdir(root);
+  const drive = path.parse(paths.home).root.replace(/[\\/]$/, '');
+  const logFile = path.join(paths.logs, 'chromium.log');
   Object.assign(process.env, {
     TEMP: paths.temp, TMP: paths.temp, TMPDIR: paths.temp,
     APPDATA: paths.appData, LOCALAPPDATA: local,
-    CHROME_LOG_FILE: path.join(paths.logs, 'chromium.log')
+    HOME: paths.home, USERPROFILE: paths.home,
+    HOMEDRIVE: drive, HOMEPATH: paths.home.slice(drive.length),
+    CHROME_LOG_FILE: logFile, ELECTRON_LOG_FILE: logFile
   });
   for(const [name, directory] of Object.entries(paths)) app.setPath(name, directory);
   app.setAppLogsPath(paths.logs);
-  app.commandLine.appendSwitch('disk-cache-dir', path.join(data, 'Cache'));
+  app.commandLine.appendSwitch('user-data-dir', data);
+  app.commandLine.appendSwitch('disk-cache-dir', cache);
   app.commandLine.appendSwitch('crash-dumps-dir', paths.crashDumps);
   app.commandLine.appendSwitch('log-file', process.env.CHROME_LOG_FILE);
   return {root, paths};

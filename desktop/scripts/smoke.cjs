@@ -38,13 +38,55 @@ const {mkdirSync, readFileSync} = require('node:fs');
     assert.equal(status.worker, 'function');
     assert.equal(status.serviceWorker, true);
     assert.equal(status.assets, 200);
+    // Exercise assets that are looked up dynamically, including reads inside app.asar.
+    const media = await page.evaluate(async() => {
+      async function asset(name) {
+        const response = await fetch('/' + name);
+        if(!response.ok) throw new Error(name + ': ' + response.status);
+        return response;
+      }
+      const images = ['emoji/1f600.png', 'pattern.svg', 'qr/input_smile.webp', 'stars_pay@2x.png', 'visa.svg'];
+      for(const file of images) {
+        const img = new Image();
+        img.src = '/assets/img/' + file;
+        await img.decode();
+      }
+      const face = await new FontFace('DesktopSmoke', 'url(/assets/fonts/tgico.ttf)').load();
+      const audio = new OfflineAudioContext(1, 44100, 44100);
+      const sound = await audio.decodeAudioData(await (await asset('assets/audio/notification.mp3')).arrayBuffer());
+      const animation = await (await asset('assets/tgs/StarReactionEffect2.json')).json();
+      const decoder = await (await asset('decoderWorker.min.wasm')).arrayBuffer();
+      await asset('embed.html');
+      await asset('version');
+      return {
+        images: images.length, font: face.status, audio: sound.duration > 0,
+        animation: animation.layers.length > 0, decoder: WebAssembly.validate(decoder),
+        oldPage: (await fetch('/snapshot.html')).status
+      };
+    });
+    assert.deepEqual(media, {images: 5, font: 'loaded', audio: true, animation: true, decoder: true, oldPage: 404});
+    console.log(JSON.stringify(media));
     assert.equal(errors.length, 0, errors.join('\n'));
     if(folder) {
-      const storage = await electron.evaluate(({app}) => ({
-        paths: Object.fromEntries(['appData', 'userData', 'sessionData', 'temp', 'logs', 'crashDumps', 'downloads'].map((name) => [name, app.getPath(name)])),
-        env: Object.fromEntries(['TEMP', 'TMP', 'TMPDIR', 'APPDATA', 'LOCALAPPDATA', 'CHROME_LOG_FILE'].map((name) => [name, process.env[name]])),
+      const storage = await electron.evaluate(({app, session}) => ({
+        paths: Object.fromEntries(['home', 'appData', 'userData', 'sessionData', 'temp', 'logs', 'crashDumps', 'downloads'].map((name) => [name, app.getPath(name)])),
+        env: Object.fromEntries(['TEMP', 'TMP', 'TMPDIR', 'APPDATA', 'LOCALAPPDATA', 'CHROME_LOG_FILE', 'ELECTRON_LOG_FILE', 'HOME', 'USERPROFILE'].map((name) => [name, process.env[name]])),
+        profile: process.env.HOMEDRIVE + process.env.HOMEPATH,
+        sessionPath: session.defaultSession.storagePath,
+        drivePath: session.fromPartition('guangya-drive').storagePath,
+        switches: Object.fromEntries(['user-data-dir', 'disk-cache-dir', 'log-file', 'crash-dumps-dir'].map((name) => [
+          name, process.argv.find((arg) => arg.startsWith('--' + name + '='))?.slice(name.length + 3)
+        ])),
         cwd: process.cwd()
       }));
+      assert.equal(storage.profile, storage.paths.home);
+      assert.equal(storage.paths.userData, path.join(folderRoot, 'TWeb Desktop Data'));
+      assert.equal(storage.sessionPath, storage.paths.userData);
+      assert.equal(storage.drivePath, null);
+      assert.equal(storage.switches['user-data-dir'], storage.paths.userData);
+      assert.equal(storage.switches['disk-cache-dir'], path.join(storage.paths.userData, 'Cache'));
+      assert.equal(storage.switches['log-file'], storage.env.CHROME_LOG_FILE);
+      assert.equal(storage.switches['crash-dumps-dir'], storage.paths.crashDumps);
       const paths = await page.evaluate(() => window.desktopDownloads.paths());
       assert.equal(paths.destination, storage.paths.downloads);
       assert.equal(paths.cache, path.join(storage.paths.userData, 'Service Worker', 'CacheStorage'));
@@ -68,11 +110,12 @@ const {mkdirSync, readFileSync} = require('node:fs');
       const name = `portable-smoke-${Date.now()}.txt`;
       await page.evaluate(async(name) => {
         const dir = await window.desktopDownloads.folder('smoke', '', 'once');
-        for(let index = 0; index < 2; ++index) {
+        for(let index = 0; index < 3; ++index) {
           const a = document.createElement('a');
           a.href = URL.createObjectURL(new Blob(['portable download test']));
           a.download = name;
-          await window.desktopDownloads.target(a.href, dir);
+          // One unconfigured download must still go to the portable Downloads folder.
+          if(index) await window.desktopDownloads.target(a.href, dir);
           a.click();
           setTimeout(() => URL.revokeObjectURL(a.href), 10000);
         }
@@ -80,14 +123,14 @@ const {mkdirSync, readFileSync} = require('node:fs');
       let downloads = [];
       for(let attempt = 0; attempt < 100; ++attempt) {
         downloads = await electron.evaluate(() => globalThis.smokeDownloads);
-        if(downloads.length === 2) break;
+        if(downloads.length === 3) break;
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      assert.equal(downloads.length, 2);
-      assert.equal(new Set(downloads.map(({file}) => file.toLowerCase())).size, 2);
+      assert.equal(downloads.length, 3);
+      assert.equal(new Set(downloads.map(({file}) => file.toLowerCase())).size, 3);
+      assert.deepEqual(downloads.map(({file}) => path.dirname(file)).sort(), [storage.paths.downloads, selected, selected].sort());
       for(const download of downloads) {
         assert.equal(download.state, 'completed');
-        assert.equal(path.dirname(download.file), selected);
         assert.equal(readFileSync(download.file, 'utf8'), 'portable download test');
       }
       console.log(JSON.stringify({storage, downloads}, null, 2));

@@ -240,7 +240,7 @@ if(!app.requestSingleInstanceLock()) {
     mainWindow.focus();
   });
   app.whenReady().then(() => {
-    const webRoot = app.isPackaged ? path.join(process.resourcesPath, 'web') : path.join(__dirname, 'web');
+    const webRoot = path.join(__dirname, 'web');
     if(!development && !existsSync(path.join(webRoot, 'index.html'))) {
       dialog.showErrorBox('缺少前端构建', '请先在 desktop 目录运行 npm run build:web');
       app.quit();
@@ -346,6 +346,7 @@ if(!app.requestSingleInstanceLock()) {
       return net.fetch(request, {bypassCustomProtocolHandlers: true});
     });
     session.defaultSession.setDownloadPath(storage.paths.downloads);
+    driveSession.setDownloadPath(storage.paths.downloads);
     const reservedDownloads = new Set();
     // The writer can finish before Chromium commits its temporary file.
     const receipts = new Map();

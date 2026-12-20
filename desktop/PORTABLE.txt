@@ -26,8 +26,11 @@ Do not overwrite or delete your data folders when updating the app files.
 To reuse the previous portable edition, copy its "TWeb Desktop Data" beside this launcher while both apps are closed.
 Back up your data before upgrading. The portable folder name does not determine the app version.
 
-The launcher redirects temporary and AppData environment variables before Electron starts.
-Application storage paths and downloads are redirected by the main process as well.
+Always start the top-level tgwebk.exe. For a portable installation outside C:,
+extract the whole folder to another writable drive before starting the launcher.
+It redirects profile, temporary, cache, log and crash paths before Electron starts.
+Keep the storage directories local to this folder. Directory links are unsupported.
+An explicitly selected download or export folder can be outside the portable folder.
 External links are displayed for manual use rather than opening another program.
 If playback or a call prevents closing, choose Exit or Keep using in the exit confirmation.
 Login data is private. Never upload TWeb Desktop Data, Downloads, logs or diagnostic screenshots to Git.

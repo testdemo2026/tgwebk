@@ -15,7 +15,13 @@ export default defineConfig(async(env) => {
     resolve: {alias: {'@desktop': fileURLToPath(new URL('./', import.meta.url))}},
     plugins: [desktopCacheCompatibility(), {
       name: 'tgwebk-title',
-      transformIndexHtml: {order: 'post', handler: (html) => html.replace(/<title>.*?<\/title>/, '<title>tgwebk</title>')}
+      transformIndexHtml: {
+        order: 'post',
+        handler: (html) => html.replace(/<title>.*?<\/title>/, '<title>tgwebk</title>')
+          // Windows desktop has its own launcher icon and cannot install the site as a PWA.
+          .replace(/<link\s+rel="(?:manifest|apple-touch-icon)"[^>]*>/gi, '')
+          .replace(/<meta\s+name="msapplication-[^"]+"[^>]*>/gi, '')
+      }
     }],
     worker: {plugins: () => [desktopCacheCompatibility()]}
   });

@@ -12,7 +12,7 @@
 
 在「设置 → 网盘管理 → 光鸭云盘」选择短信登录或二维码登录。使用光鸭 App 扫码并在手机上确认，二维码过期后可刷新。短信登录遇到额外人机验证时，可改用扫码登录。
 
-桌面版按 Telegram 账号分别记住光鸭登录。主进程通过 Electron safeStorage 加密，保存在 `TWeb Desktop Data/Guangya`。在同一 Windows 用户下重启后，打开光鸭云盘即可恢复。更换系统用户、清除应用数据或光鸭撤销授权后可能需要重新登录。要移除登录信息，请在网盘页面点「退出光鸭云盘账号」。旧版只在内存中登录，升级后需登录一次。
+桌面版按 Telegram 账号分别记住光鸭登录。主进程通过 Electron safeStorage 加密，保存在 `Login/Guangya`。在同一 Windows 用户下重启后，打开光鸭云盘即可恢复。更换系统用户、清除应用数据或光鸭撤销授权后可能需要重新登录。要移除登录信息，请在网盘页面点「退出光鸭云盘账号」。
 
 点击文件夹进入，点右侧「更多」操作文件夹。按图片、视频、音频、文档、压缩包、BT 种子筛选会查询整个普通网盘。可按名称、大小、时间或类型排序，并可在列表视图与缩略图网格视图间切换。「多选」在当前页生效。上传时请保持面板打开，单次选择一个文件。
 
@@ -45,18 +45,18 @@ npm --prefix desktop start
 npm --prefix desktop run dist
 ```
 
-输出为 `desktop/release/tgwebk-0.2.20-x64-Folder-Portable.zip`。
+输出为 `desktop/release/tgwebk-0.2.21-x64-Folder-Portable.zip`。
 请完整解压 ZIP 到可写目录，再运行根目录 `tgwebk.exe`；不要从压缩软件内直接运行。
 目录结构：
 
 ```text
-tgwebk-0.2.20-Portable/
-  tgwebk.exe       # 带原图标的启动器，先设置环境再启动 Electron
-  app/                   # Electron 和前端资源，运行时无需再解压
-  PORTABLE.txt
+tgwebk-0.2.21-Portable/
+  tgwebk.exe             # 唯一程序入口
+  resources/             # 前端、桌面程序和许可文件
+  locales/               # 另有 Electron 运行库，需保留整个解压目录
 ```
 
-首次运行会创建 `TWeb Desktop Data/` 和 `Downloads/`。登录数据、缓存、系统日志和崩溃转储保存在前者，下载文件默认保存在后者。两个目录均不随 ZIP 分发。
+首次运行会创建 `Login/`、`Data/`、`Cache/` 和 `Downloads/`。发行 ZIP 不含这些目录。
 
 在「设置 → 传输设置」中打开高速下载后，保存 Telegram 媒体时可选择下载方式。
 桌面端显示下载和缓存的完整路径。「恢复默认目录」只重置两个目录，不删除已有文件。
@@ -84,14 +84,15 @@ tgwebk-0.2.20-Portable/
 
 ### 便携版数据与升级
 
-请从解压目录顶层的 `tgwebk.exe` 启动。要让应用数据留在其他盘，请先将整个便携目录解压到该盘的可写位置。启动器会在 Electron 启动前指定用户资料、磁盘缓存、临时文件、日志和崩溃转储路径。请勿将数据目录和默认下载目录设为目录链接。用户明确选择的下载、导出和外部缓存目录仍会生效。系统和驱动自行写入的记录不受应用控制。
+请完整解压到可写且支持目录联接的本地 NTFS 盘。需要避开 C 盘时，请先把整个程序目录放在其他盘，再运行顶层的 `tgwebk.exe`。
 
-`TWeb Desktop Data` 和 `Downloads` 在首次运行时创建。移动应用时一起移动整个文件夹。
-更新时只替换启动器和 app，保留 `TWeb Desktop Data` 和 `Downloads`。
-升级前完全退出新旧程序，建议先备份这两个数据目录。目录名可以保留为旧的 `tgwebk-Portable`，程序并不依赖版本目录名。
-旧单文件便携版的 `TWeb Desktop Data` 可在程序关闭时复制到新启动器旁边沿用。
-不会自动迁移此前 AppData 中的数据，也不会因目录不可写而退回到 AppData。
-启动器使用 Windows 自带 .NET Framework 4.x；构建时使用其 csc.exe 编译。
+1. 完全退出新旧客户端。在同一台电脑、同一个 Windows 用户下，先把旧版的整个 `Login` 复制到新解压目录，与 `tgwebk.exe` 并列，再首次启动。请勿合并不同账号的目录。
+2. `Login/Telegram` 保存 Chromium 本地存储，包括 Telegram 会话、部分设置和光鸭账号关联。程序自动创建从 `Data/Local Storage` 指向它的目录联接。`Login/Guangya` 保存加密的网盘会话和对应的 Chromium Local State。不要编辑、公开或上传这些文件。
+3. 已开启应用本地锁定密码时，Telegram 的加密会话还需要旧版 `Data/IndexedDB`。请保留原目录并连同该数据库迁移。服务器撤销授权、更换 Windows 用户或系统重装后可能需要重新登录。
+4. `Cache` 为磁盘缓存，`Data` 包含会话数据库、媒体缓存、日志及传输记录。只迁移登录时无需复制下载文件。完整备份不能跟随目录联接重复遍历。
+
+从 0.2.20 迁移时，先备份并保留原版 `TWeb Desktop Data`。将其中的 `Local Storage` 目录复制到 `Login/Telegram/`，将 `Guangya` 中的会话文件和数据根目录的 `Local State` 一起复制到 `Login/Guangya/`。使用了本地锁定密码时还需迁移上述数据库。
+
 `pack` 只生成文件夹，不生成 ZIP。
 为防止将使用过的登录数据打进 ZIP，构建器遇到已有同版本 `release/tgwebk-<版本>-Portable` 会拒绝覆盖；
 重建前请将其整体移走或改名，妥善保留其中的数据。
@@ -102,7 +103,7 @@ tgwebk-0.2.20-Portable/
 图标来源为用户提供的 16 / 32 / 192 / 512 像素透明 PNG，存于 `desktop/assets/`。
 `npm --prefix desktop run icons` 使用 Windows PowerShell / System.Drawing 生成多尺寸 `icon.ico`，
 保留原始 16、32、192 像素图，其余尺寸由原图缩放，包含 256 像素帧；不重新绘制图标。
-同一 ICO 用于根目录启动器、内部主程序和窗口图标。
+程序和窗口使用相同的 ICO。
 
 `build:web` 使用上游 Vite 配置编译，并将 public 静态资源合入桌面资源目录，
 不会生成上游 Build 提交，也不会修改上游构建脚本。
@@ -146,18 +147,18 @@ npm --prefix desktop run dev
 
 - `main.cjs` 管窗口、单实例、权限和链接；渲染器不提供 Node.js 或 IPC 接口，开启 sandbox、contextIsolation、webSecurity。
 - 正式运行通过固定的 `tweb://app/` 安全标准协议加载本地构建，支持 fetch、ServiceWorker 和 SharedWorker，不占用本机 HTTP 端口。
-- 开发时从 `desktop/web/` 加载本地构建。便携版从 `app/resources/app.asar` 读取相同的前端文件和离线表情。打包规则见 [维护说明](MAINTENANCE.md)。
-- 启动器在 Electron 进程创建前将 TEMP / TMP / TMPDIR、APPDATA / LOCALAPPDATA 和 Chromium 日志位置改到本目录；程序再次在 ready 前设置 appData、userData、sessionData、temp、logs、crashDumps 和 downloads，以及磁盘缓存、崩溃转储和日志命令行路径。
-- 登录数据和会话缓存保存在 `TWeb Desktop Data/`；Telegram 普通下载、高速下载和光鸭云盘按 Telegram 账号共享下载目录。关闭「设为默认下载目录」时，每次下载由 Windows 选择目录，同一批次只选择一次。开启后使用已设置的目录，未自定义时使用便携版的 Downloads。旧版本自定义目录首次使用时需通过系统选择器确认。网页内部的 OPFS、IndexedDB 等仍属于会话数据。
+- 开发时从 `desktop/web/` 加载本地构建。便携版从 `resources/app.asar` 读取相同的前端文件和离线表情。打包规则见 [维护说明](MAINTENANCE.md)。
+- 单一 Electron 主程序在 ready 前指定用户数据、临时文件、缓存、日志、崩溃转储和下载路径。系统及 Electron 早期启动阶段的写入不受这些设置约束。
+- 登录目录和应用数据分开保存。Telegram 普通下载、高速下载和光鸭云盘按 Telegram 账号共享下载目录。关闭「设为默认下载目录」时，每次下载由 Windows 选择目录，同一批次只选择一次。开启后使用已设置的目录，未自定义时使用便携版的 Downloads。旧版本自定义目录首次使用时需通过系统选择器确认。网页内部的 OPFS、IndexedDB 等仍属于会话数据。
 - 正式包只显示外链 URL，不自动启动其他程序，避免外部浏览器产生不可控写入；开发模式仍可确认后打开链接。摄像头、麦克风、通知等权限只接受主窗口主框架的请求。第三方框架不获授权。
-- 以上是应用路径约束，不是 Windows 文件系统沙箱。操作系统、杀毒、驱动和 .NET / Chromium 启动过程可能产生系统管理的记录。没有做全进程文件 I/O 审计，不能承诺“系统盘零写入”；需要绝对隔离时应使用操作系统沙箱或虚拟机。
+- 以上是应用路径约束，不是 Windows 文件系统沙箱。操作系统、杀毒、驱动和 Chromium 启动过程可能产生系统管理的记录。没有做全进程文件 I/O 审计，不能承诺“系统盘零写入”；需要绝对隔离时应使用操作系统沙箱或虚拟机。
 - 有转存任务运行时支持最小化到托盘。暂不支持开机启动、`tg://` 深链、屏幕共享选择器和自动更新。支付弹窗、通话、Mini Apps 需要登录后专项验证。
 - 上游网页的推送机制不能直接视为桌面后台推送；退出应用后不会继续接收消息。
 
 测试：`npm --prefix desktop test` 检查资源路径和开发地址边界；
 `npm --prefix desktop run test:smoke` 使用根项目 Playwright 启动真实 Electron，
 检查登录界面、本地资源、secure context 及 Node 隔离，截图写到 `desktop/release/smoke.png`。
-`node desktop/scripts/smoke.cjs --folder` 从根目录原生启动器启动真实程序，验证所有配置路径、子进程环境变量和工作目录均在便携目录下，并验证两个同名 Blob 下载落盘且互不覆盖。
+`node desktop/scripts/smoke.cjs --folder` 启动根目录的 tgwebk.exe，验证所有配置路径、子进程环境变量和工作目录均在便携目录下，并验证一次默认下载和两次指定目录的同名 Blob 下载落盘且互不覆盖。
 测试会在便携文件夹生成测试数据和下载文件，但不登录或发送消息。发行 ZIP 必须在运行测试前从全新目录生成。
 `npm --prefix desktop run test:regression` 使用独立测试配置，验证页面、普通 Worker、SharedWorker 和
 ServiceWorker 的缓存写入，测试 12 秒本地生成的视频的连续播放、分段 Range 请求、拖动播放，

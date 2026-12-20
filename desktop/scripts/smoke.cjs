@@ -3,7 +3,7 @@ const path = require('node:path');
 const rootRequire = createRequire(path.resolve(__dirname, '../../package.json'));
 const {_electron} = rootRequire('@playwright/test');
 const assert = require('node:assert/strict');
-const {mkdirSync, readFileSync} = require('node:fs');
+const {existsSync, mkdirSync, readFileSync, realpathSync} = require('node:fs');
 
 (async() => {
   const env = {...process.env};
@@ -75,21 +75,29 @@ const {mkdirSync, readFileSync} = require('node:fs');
         sessionPath: session.defaultSession.storagePath,
         drivePath: session.fromPartition('guangya-drive').storagePath,
         switches: Object.fromEntries(['user-data-dir', 'disk-cache-dir', 'log-file', 'crash-dumps-dir'].map((name) => [
-          name, process.argv.find((arg) => arg.startsWith('--' + name + '='))?.slice(name.length + 3)
+          name, app.commandLine.getSwitchValue(name)
         ])),
         cwd: process.cwd()
       }));
       assert.equal(storage.profile, storage.paths.home);
-      assert.equal(storage.paths.userData, path.join(folderRoot, 'TWeb Desktop Data'));
-      assert.equal(storage.sessionPath, storage.paths.userData);
+      assert.equal(storage.paths.userData, path.join(folderRoot, 'Data'));
+      assert.equal(storage.paths.sessionData, path.join(folderRoot, 'Data'));
+      assert.equal(storage.sessionPath, storage.paths.sessionData);
       assert.equal(storage.drivePath, null);
       assert.equal(storage.switches['user-data-dir'], storage.paths.userData);
-      assert.equal(storage.switches['disk-cache-dir'], path.join(storage.paths.userData, 'Cache'));
+      assert.equal(storage.switches['disk-cache-dir'], path.join(folderRoot, 'Cache'));
       assert.equal(storage.switches['log-file'], storage.env.CHROME_LOG_FILE);
       assert.equal(storage.switches['crash-dumps-dir'], storage.paths.crashDumps);
+      const login = path.join(folderRoot, 'Login');
+      assert.equal(realpathSync(path.join(storage.paths.sessionData, 'Local Storage')), path.join(login, 'Telegram', 'Local Storage'));
+      const state = path.join(login, 'Guangya', 'Local State');
+      for(let attempt = 0; attempt < 180 && !existsSync(state); ++attempt) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      assert.ok(existsSync(state), 'Guangya profile state missing on first launch');
       const paths = await page.evaluate(() => window.desktopDownloads.paths());
       assert.equal(paths.destination, storage.paths.downloads);
-      assert.equal(paths.cache, path.join(storage.paths.userData, 'Service Worker', 'CacheStorage'));
+      assert.equal(paths.cache, path.join(storage.paths.sessionData, 'Service Worker', 'CacheStorage'));
       for(const value of [...Object.values(storage.paths), ...Object.values(storage.env), storage.cwd]) {
         const relative = path.relative(folderRoot, value);
         assert.ok(!relative.startsWith('..') && !path.isAbsolute(relative), `Outside portable folder: ${value}`);

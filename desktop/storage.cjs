@@ -10,11 +10,12 @@ function prepareDirectory(directory) {
 }
 
 function configureStorage(app) {
-  // Packaged runtime lives in <portable folder>/app/. Never fall back to AppData.
-  const root = app.isPackaged ? path.resolve(path.dirname(process.execPath), '..') : path.resolve(__dirname, 'release/dev-data');
-  const data = path.join(root, 'TWeb Desktop Data');
+  // The packaged executable sits in the portable root. Never fall back to AppData.
+  const root = app.isPackaged ? path.dirname(process.execPath) : path.resolve(__dirname, 'release/dev-data');
+  const data = path.join(root, 'Data');
+  const login = path.join(root, 'Login');
   const local = path.join(data, 'System/Local');
-  const cache = path.join(data, 'Cache');
+  const cache = path.join(root, 'Cache');
   const paths = {
     home: path.join(data, 'System/Profile'),
     appData: path.join(data, 'System/Roaming'),
@@ -44,7 +45,7 @@ function configureStorage(app) {
   app.commandLine.appendSwitch('disk-cache-dir', cache);
   app.commandLine.appendSwitch('crash-dumps-dir', paths.crashDumps);
   app.commandLine.appendSwitch('log-file', process.env.CHROME_LOG_FILE);
-  return {root, paths};
+  return {root, paths, login};
 }
 
 function downloadPath(directory, name, reserved = new Set()) {

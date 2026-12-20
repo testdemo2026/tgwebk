@@ -8,7 +8,7 @@
 `vite.config.mjs` 读取上游配置，`build-compat.mjs` 只在桌面构建时适配缓存键和媒体 URL，不改写上游的协议适配代码。
 适配位置的签名改变会使构建失败，此时应复查上游实现并更新桌面适配。
 
-`main.cjs`、`windowLifecycle.cjs` 管窗口、协议和退出确认。`downloads-preload.cjs` 提供下载目录、查重和光鸭云盘操作接口。`storage.cjs` 与 `launcher.cs` 管应用数据路径。
+`main.cjs`、`windowLifecycle.cjs` 管窗口、协议和退出确认。`downloads-preload.cjs` 提供下载目录、查重和光鸭云盘操作接口。`storage.cjs` 与 `login.cjs` 管应用数据路径。
 不要通过关闭 sandbox、contextIsolation、CSP 或 webSecurity 绕过兼容问题。
 
 ## 哪些文件可以清理
@@ -22,7 +22,7 @@
 | 已发布的旧版 ZIP 与对应摘要 | 远程 Release 已保留且无需本地归档时可删除 |
 | `desktop/node_modules/` | 构建依赖，保留以便继续开发；删除后先运行 `npm --prefix desktop ci` |
 | `desktop/tests/fixtures/stream.mp4` | 必须保留：由 FFmpeg testsrc2 生成的 12 秒测试片，不是聊天视频 |
-| 任何 `TWeb Desktop Data/`、`Downloads/`、`desktop/release/dev-data/` | 视为私有数据，不能作为垃圾目录自动删除 |
+| 任何 `Login/`、`Data/`、 `TWeb Desktop Data/`、`Downloads/`、`desktop/release/dev-data/` | 视为私有数据，不能作为垃圾目录自动删除 |
 | `tmp/previews`、预览会话和共享缓存 | 可能正被其他会话使用，不随桌面清理删除；停止预览遵循根目录 AGENTS.md |
 
 保留最新 ZIP 及其 SHA-256 摘要，以及用户正在使用的整个便携文件夹。
@@ -30,7 +30,7 @@
 
 ## 登录信息与 Git
 
-正式便携版的数据位于启动器旁的 `TWeb Desktop Data/`。未设置本地锁定密码时，
+登录资料位于程序旁的 `Login/`，不允许打包或提交。加密会话需要的本地状态见 [便携版数据与升级](README.md#便携版数据与升级)。未设置本地锁定密码时，
 账号会话按 JSON 值存于 Chromium Local Storage 的 LevelDB；设置本地锁定密码后，
 敏感会话记录转入 IndexedDB 加密存储。它不是 Telegram Desktop 的 tdata 或单独的 session 文件。
 Telegram 两步验证密码（2FA）不同于应用的本地锁定密码，不能据此认定本地会话已经加密。
@@ -45,7 +45,7 @@ Telegram 两步验证密码（2FA）不同于应用的本地锁定密码，不�
 
 ```cmd
 git status --short
-git check-ignore -v "desktop/release/example/TWeb Desktop Data/Local Storage/leveldb/CURRENT" ".env.local"
+git check-ignore -v "desktop/release/example/Login/Telegram/Local Storage/leveldb/CURRENT" ".env.local"
 git add -- desktop
 git diff --cached --name-only
 git diff --cached --check
@@ -57,7 +57,7 @@ git diff --cached --check
 
 ## 验证与生成发行包
 
-桌面版把 Vite 生成的前端和必要的静态文件放入 `app/resources/app.asar`，运行时通过 `tweb://app/` 读取。保留 Chromium 的语言包、媒体和图形组件，以及 Electron、Chromium、光鸭和上游项目的许可证。
+桌面版把 Vite 生成的前端和必要的静态文件放入 `resources/app.asar`，运行时通过 `tweb://app/` 读取。保留 Chromium 的语言包、媒体和图形组件，以及 Electron、Chromium、光鸭和上游项目的许可证。
 
 `scripts/public-assets.cjs` 只从共享 `public/` 补充运行资源。这里有旧网站构建，不能把整个目录复制到桌面包。脚本检查当前 JS、CSS 和 HTML 的静态引用，额外保留按名称加载的媒体封面、支付图标、表情、反应动画、语音 Worker 和当前 Web K 版本的更新说明。新增动态路径时同步更新规则和 `tests/publicAssets.test.cjs`。保留 `desktop/web/` 中供构建检查使用的源映射，electron-builder 将它们排除在发行包外。
 

@@ -1,5 +1,10 @@
 # tgwebk releases
 
+## 0.2.21
+
+- Windows 便携版改用单一 tgwebk.exe，移除说明文件，许可证集中保存在 resources。
+- 新增独立 Login 目录，分别保存 Telegram 本地会话与光鸭加密登录信息。迁移前请退出程序并参阅 README。
+
 ## 0.2.20
 
 - 便携启动器在 Electron 启动前指定用户数据、临时文件、缓存、日志和崩溃转储目录。Telegram 和光鸭默认下载到启动器旁的 Downloads。

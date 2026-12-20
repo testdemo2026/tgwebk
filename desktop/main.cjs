@@ -233,6 +233,14 @@ function createWindow() {
 if(!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  try {
+    const keepLocalState = require('./login.cjs').prepareLogin(storage);
+    app.on('will-quit', keepLocalState);
+  } catch(error) {
+    dialog.showErrorBox('无法打开登录目录', '请退出其他窗口，检查 Login 与 Data 目录的权限。不会覆盖现有登录信息。');
+    app.exit(1);
+    throw error;
+  }
   app.on('second-instance', () => {
     if(!mainWindow) return;
     if(mainWindow.isMinimized()) mainWindow.restore();
@@ -300,7 +308,7 @@ if(!app.requestSingleInstanceLock()) {
       }
       return driveSession.fetch(typeof url === 'string' ? url : url.href, nextInit);
     };
-    const driveStorage = require('./drive/storage.cjs').createDriveStorage(storage.paths.userData, safeStorage);
+    const driveStorage = require('./drive/storage.cjs').createDriveStorage(storage.login, safeStorage);
     let transfers;
     const drive = require('./drive/bridge.cjs').createBridge(driveRequest, driveStorage, {
       run(...args) {

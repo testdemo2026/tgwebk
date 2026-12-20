@@ -16,6 +16,9 @@ ssh.json
 archive.zip
 .idea
 .env.local
+/Login/
+**/Login/Telegram/
+**/Login/Guangya/
 src/langPackLocalVersion.ts
 /.ai
 tmp

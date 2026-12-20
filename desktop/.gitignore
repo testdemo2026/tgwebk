@@ -7,6 +7,9 @@ dev-data/
 
 # Private runtime data, even when a portable folder is moved within desktop/.
 **/TWeb Desktop Data/
+**/Login/
+**/Data/
+**/Cache/
 **/Downloads/
 **/logs/
 **/Logs/

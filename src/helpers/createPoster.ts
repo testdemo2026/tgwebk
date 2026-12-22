@@ -7,7 +7,7 @@ import setCurrentTime from '@helpers/dom/setCurrentTime';
 // sharp on retina bubbles (the old 320x240 box crippled portrait videos)
 const POSTER_MAX_SIZE = 720;
 
-export function createPosterFromMedia(
+export async function createPosterFromMedia(
   media: HTMLVideoElement | HTMLImageElement,
   mimeType?: 'image/jpeg' | 'image/png',
   maxSize = POSTER_MAX_SIZE
@@ -21,7 +21,7 @@ export function createPosterFromMedia(
     height = media.naturalHeight;
   }
 
-  return scaleMediaElement({
+  const render = () => scaleMediaElement({
     media,
     mediaSize: makeMediaSize(width, height),
     // clamp the box to the source so a smaller video is never upscaled
@@ -29,6 +29,20 @@ export function createPosterFromMedia(
     mimeType,
     quality: .9
   });
+
+  // Chromium can report seeked before the decoded frame is available to createImageBitmap.
+  // A direct canvas draw in that interval would silently encode a blank cover.
+  if(media instanceof HTMLVideoElement && width && height) {
+    for(const delay of [40, 100, 250, 500]) {
+      try {
+        return await render();
+      } catch(error) {
+        if(media.error || (error as DOMException).name !== 'InvalidStateError') throw error;
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+    }
+  }
+  return render();
 }
 
 export function createPosterFromVideo(video: HTMLVideoElement): ReturnType<typeof createPosterFromMedia> {

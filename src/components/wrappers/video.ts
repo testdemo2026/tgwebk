@@ -1,3 +1,4 @@
+import {messageOrigin} from '@lib/files/mediaOrigin';
 import {IS_SAFARI} from '@environment/userAgent';
 import {IS_H265_SUPPORTED} from '@environment/videoSupport';
 import {animateSingle} from '@helpers/animation';
@@ -103,6 +104,7 @@ export default async function wrapVideo({doc, altDoc, container, message, boxWid
   // * a stream shows the media viewer's loader (the ring with a square), not the chat's spinner
   streamablePreloader?: boolean
 }) {
+  if(import.meta.env.VITE_DESKTOP_VERSION) messageOrigin(rootScope.myId, apiManagerProxy, message, doc, altDoc);
   const supportsStreaming = doc.supportsStreaming && !ignoreStreaming;
   if(!supportsStreaming && altDoc && !onlyPreview && !IS_H265_SUPPORTED) {
     doc = altDoc;

@@ -8,7 +8,7 @@ $folder = Join-Path $releaseRoot "tgwebk-$version-Portable"
 if(Test-Path -LiteralPath $folder) { throw "Output folder already exists: $folder. Move it aside before rebuilding." }
 # The Electron executable is the entry point. Copy only the clean runtime.
 $runtime = Join-Path $releaseRoot 'win-unpacked'
-foreach($private in 'Login','Data','Cache','Downloads','TWeb Desktop Data') {
+foreach($private in 'Login','Data','Cache','Downloads','Transfers','Logs','TWeb Desktop Data') {
   if(Test-Path -LiteralPath (Join-Path $runtime $private)) { throw 'Refusing to ship a used runtime' }
 }
 Copy-Item -LiteralPath $runtime -Destination $folder -Recurse -Exclude 'default_app.asar','version','*.log','*.dmp','*.map'

@@ -1,5 +1,6 @@
 import Section from '@components/section';
-import {createMemo, createSignal, For, onCleanup, Show} from 'solid-js';
+import {createMemo, createSignal, For, type JSX, onCleanup, Show} from 'solid-js';
+import {IconTsx} from '@components/iconTsx';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import InputSearch from '@components/inputSearch';
 import {DownloadButton, DownloadField, DownloadSelect} from '@components/downloadControls';
@@ -32,7 +33,7 @@ function parseManifest(text: string) {
 
 export function DownloadImportSection(props: {
   managers: AppManagers,
-  onFolderChange?: (destination: FileSystemDirectoryHandle, path: string) => void
+  children?: JSX.Element
 }) {
   const [manifest, setManifest] = createSignal<File>();
   const [invalid, setInvalid] = createSignal(false);
@@ -49,52 +50,57 @@ export function DownloadImportSection(props: {
   }
 
   return (
-    <Section>
+    <>
       <Show when={!manifest()}>
-        <div class={styles.drop} data-download-drop="" data-dragging={dragging()}
-          on:dragenter={(e) => e.stopPropagation()}
-          on:dragover={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            e.dataTransfer.dropEffect = 'copy';
-            setDragging(true);
-          }}
-          on:dragleave={(e) => {
-            e.stopPropagation();
-            if(!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
-          }}
-          on:drop={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setDragging(false);
-            accept(e.dataTransfer.files);
-          }}
-        >
+        {props.children}
+        <Section>
           <input hidden ref={input} type="file" accept=".json" onChange={() => {
             if(input.files?.length) accept(input.files);
             input.value = '';
           }} />
-          <Row clickable={() => input.click()} tabIndex={0}>
-            <Row.Icon icon="document" />
-            <Row.Title>{i18n('Downloads.Import')}</Row.Title>
-            <Row.Subtitle>{i18n('Downloads.Drop')}</Row.Subtitle>
-          </Row>
-        </div>
-        <Show when={invalid()}>
-          <div class={styles.entry} role="alert">{i18n('Downloads.InvalidDrop')}</div>
-        </Show>
+          <button
+            type="button"
+            class={styles.drop}
+            data-download-drop=""
+            data-dragging={dragging()}
+            onClick={() => input.click()}
+            on:dragenter={(e) => e.stopPropagation()}
+            on:dragover={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = 'copy';
+              setDragging(true);
+            }}
+            on:dragleave={(e) => {
+              e.stopPropagation();
+              if(!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
+            }}
+            on:drop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setDragging(false);
+              accept(e.dataTransfer.files);
+            }}
+          >
+            <IconTsx icon="dragfiles" class={styles.dropIcon} />
+            <span class={styles.name}>{i18n('Downloads.Import')}</span>
+            <span class={styles.dropHint}>{i18n('Downloads.Drop')}</span>
+          </button>
+          <Show when={invalid()}>
+            <div class={styles.entry} role="alert">{i18n('Downloads.InvalidDrop')}</div>
+          </Show>
+        </Section>
       </Show>
       <Show when={manifest()} keyed>
-        {(file) => <DownloadImport managers={props.managers} onFolderChange={props.onFolderChange} file={file} close={() => setManifest(undefined)} />}
+        {(file) => <Section><DownloadImport managers={props.managers} file={file} close={() => setManifest(undefined)} /></Section>}
       </Show>
-    </Section>
+    </>
   );
 }
 
 function DownloadImport(props: {
   file: File,
   managers: AppManagers,
-  onFolderChange?: (destination: FileSystemDirectoryHandle, path: string) => void,
   close: () => void
 }) {
   const {managers} = props;
@@ -230,7 +236,6 @@ function DownloadImport(props: {
         const latest = await readPreferences(user);
         if(stopped()) return;
         await savePreferences(user, {...latest, destination: options.destination, destinationPath: options.destinationPath});
-        if(!stopped()) props.onFolderChange?.(options.destination, options.destinationPath);
       }
       if(stopped()) return;
       appDownloadManager.downloadBatch(selected(), options);

@@ -112,11 +112,12 @@ async function check() {
     await download((await call('step')).read);
     assert.equal((await call('list')).jobs.length, 0);
     assert.deepEqual(puts, [2]);
-    assert.equal((await call('add', {files: [file], force: true})).skipped, 0);
+    assert.equal((await call('add', {files: [file], force: true, keepCache: true})).skipped, 0);
     await download((await call('step')).read);
     await call('step');
     await call('step');
     assert.deepEqual(puts, [2, 1, 2]);
+    assert.ok(readFileSync(join(directory, 'Kept', file.name)).equals(input));
     const other = await bridge(randomUUID(), {op: 'telegramTransfer', action: 'list'});
     assert.deepEqual(other.jobs, []);
     const mismatch = await bridge(key, {op: 'telegramTransfer', action: 'cancel', owner: 'different', ids: [value.finished.id]});
@@ -128,7 +129,7 @@ async function check() {
     assert.equal((await call('list')).jobs[0].status, 'failed');
     await call('cancel', {ids: [read.id]});
     assert.equal((await call('check', {files: [failed]})).skipped, 0);
-    await call('add', {files: [failed, {...failed, source: 'document:999'}], part: 1048576});
+    await call('add', {files: [failed, {...failed, source: 'document:999'}], fast: true, part: 1048576});
     const [first, second] = (await call('plan')).jobs;
     assert.equal(first.part, 1048576);
     await call('priority', {ids: [second.id]});

@@ -1,5 +1,6 @@
 import deferredPromise from '@helpers/cancellablePromise';
 
+import {mediaCacheSuffix} from '@lib/serviceWorker/stream';
 import getClientAccount from '@lib/serviceWorker/clientAccounts';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import CacheStorageController from '@lib/files/cacheStorage';
@@ -30,9 +31,11 @@ export async function onHlsQualityFileFetch(event: FetchEvent, params: string, s
     const client = await ctx.clients.get(event.clientId);
     const accountNumber = await getClientAccount(client);
 
+    const suffix = await mediaCacheSuffix(docId as DocId, accountNumber);
+    const key = getHlsQualityCacheFilename(docId) + (suffix ? '?' + accountNumber + suffix : '');
     const result = await requestSynchronizer.performRequest(
-      getHlsQualityCacheFilename(docId),
-      () => fetchAndProcessQualityFile(docId, accountNumber)
+      key,
+      () => fetchAndProcessQualityFile(docId, accountNumber, key)
     );
 
     deferred.resolve(new Response(result));
@@ -42,8 +45,8 @@ export async function onHlsQualityFileFetch(event: FetchEvent, params: string, s
   }
 }
 
-async function fetchAndProcessQualityFile(docId: string, accountNumber: ActiveAccountNumber) {
-  const file = await getHlsQualityFile(docId, accountNumber);
+async function fetchAndProcessQualityFile(docId: string, accountNumber: ActiveAccountNumber, key: string) {
+  const file = await getHlsQualityFile(docId, accountNumber, key);
   const fileString = await file.text();
 
 
@@ -56,16 +59,16 @@ function getHlsQualityCacheFilename(docId: string) {
   return `hls_quality_${docId}`;
 }
 
-async function getHlsQualityFile(docId: string, accountNumber: ActiveAccountNumber): Promise<Blob> {
+async function getHlsQualityFile(docId: string, accountNumber: ActiveAccountNumber, key: string): Promise<Blob> {
   try {
     // throw '';
-    const file = await cacheStorage.getFile(getHlsQualityCacheFilename(docId));
+    const file = await cacheStorage.getFile(key);
     swLog.info('using cached quality file', docId);
     return file;
   } catch{
     swLog.info('fetching quality file', docId);
     const file = await serviceMessagePort.invoke('downloadDoc', {docId, accountNumber}, undefined, getMtprotoMessagePort());
-    cacheStorage.saveFile(getHlsQualityCacheFilename(docId), file);
+    if(!key.includes('unavailable')) cacheStorage.saveFile(key, file).catch(() => {});
     return file;
   }
 }

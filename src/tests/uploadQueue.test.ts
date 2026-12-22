@@ -16,7 +16,7 @@ describe('upload scheduling', () => {
   it('bounds reads and frees a file slot on pause without sending a paused file', async() => {
     vi.useFakeTimers();
     const queue = new UploadQueue();
-    queue.configure({...uploadDefaults, uploadFiles: 1, uploadThreads: 2});
+    queue.configure({...uploadDefaults, fastUpload: true, uploadFiles: 1, uploadThreads: 2});
     const first = job('a', 2), next = job('b');
     queue.add(first);
     queue.add(next);

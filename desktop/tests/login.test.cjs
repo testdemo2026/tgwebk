@@ -57,3 +57,21 @@ test('existing real storage is never removed to create a junction', t => {
   assert.throws(() => prepareLogin(state), /Existing browser storage/);
   assert.ok(existsSync(folder));
 });
+
+test('redirects an existing media cache and follows the portable folder when moved', t => {
+  const {connectMediaCache} = require('../storage.cjs');
+  const make = fixture(t);
+  const before = make('before');
+  const original = path.join(before.paths.sessionData, 'Service Worker', 'CacheStorage');
+  mkdirSync(original, {recursive: true});
+  writeFileSync(path.join(original, 'example'), 'contents');
+  const destination = root => path.join(root, 'Cache', 'Telegram', 'Media');
+  mkdirSync(path.dirname(destination(before.root)), {recursive: true});
+  connectMediaCache(before.paths.sessionData, destination(before.root));
+  assert.equal(readFileSync(path.join(destination(before.root), 'example'), 'utf8'), 'contents');
+  renameSync(before.root, path.join(path.dirname(before.root), 'after'));
+  const after = make('after');
+  connectMediaCache(after.paths.sessionData, destination(after.root));
+  assert.equal(readFileSync(path.join(after.paths.sessionData, 'Service Worker', 'CacheStorage', 'example'), 'utf8'), 'contents');
+  assert.equal(existsSync(before.root), false);
+});

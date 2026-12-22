@@ -1,6 +1,6 @@
 {
   "name": "tgwebk",
-  "version": "0.2.21",
+  "version": "0.2.25",
   "private": true,
   "description": "tgwebk desktop client",
   "author": "tweb desktop contributors",
@@ -14,6 +14,7 @@
     "icons": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-icons.ps1",
     "dist": "npm run icons && npm run build:web && node scripts/package.cjs --zip",
     "test": "node --test tests/*.test.cjs",
+    "test:portable": "node scripts/portable-check.cjs",
     "test:smoke": "node scripts/smoke.cjs",
     "test:regression": "node scripts/regression.cjs"
   },
@@ -25,7 +26,7 @@
     "appId": "org.tweb.desktop",
     "productName": "tgwebk",
     "directories": {"output": "release"},
-    "files": ["main.cjs", "drive/*.cjs", "drive/LICENSE", "downloads-preload.cjs", "paths.cjs", "storage.cjs", "login.cjs", "windowLifecycle.cjs", "package.json", "assets/icon.ico",
+    "files": ["portable/*.cjs", "main.cjs", "drive/*.cjs", "drive/LICENSE", "downloads-preload.cjs", "paths.cjs", "storage.cjs", "login.cjs", "windowLifecycle.cjs", "package.json", "assets/icon.ico",
       "web/**/*", "!web/**/*.map", "!web/**/*.log", "!web/**/__desktop_regression__/**"
     ],
     "extraResources": [

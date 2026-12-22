@@ -1,3 +1,4 @@
+import rootScope from '@lib/rootScope';
 import {DEFAULT_BACKGROUND_SLUG} from '@config/app';
 import blur from '@helpers/blur';
 import type {Document, WallPaper} from '@layer';
@@ -49,7 +50,7 @@ class ChatBackgroundStore extends StaticUtilityClass {
   private static cacheStorage = new CacheStorageController('cachedBackgrounds');
   // * any other - a chat's, which the other side may have set to a photo of theirs, a tile's in a picker: these are
   // * covered by the passcode as the rest of the media is
-  private static chatsCacheStorage = new CacheStorageController('cachedChatBackgrounds');
+  private static chatsCacheStorage = new CacheStorageController('cachedChatBackgrounds', () => rootScope.myId);
   private static backgroundPromises: ChatBackgroundStore.BackgroundPromises = {};
   private static isListeningForObjectURLUpdates = false;
 

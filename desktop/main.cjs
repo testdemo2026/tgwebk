@@ -234,6 +234,7 @@ if(!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   try {
+    storage.media = storage.connectMedia();
     const keepLocalState = require('./login.cjs').prepareLogin(storage);
     app.on('will-quit', keepLocalState);
   } catch(error) {
@@ -247,80 +248,56 @@ if(!app.requestSingleInstanceLock()) {
     mainWindow.show();
     mainWindow.focus();
   });
-  app.whenReady().then(() => {
+  app.whenReady().then(async() => {
     const webRoot = path.join(__dirname, 'web');
     if(!development && !existsSync(path.join(webRoot, 'index.html'))) {
       dialog.showErrorBox('缺少前端构建', '请先在 desktop 目录运行 npm run build:web');
       app.quit();
       return;
     }
-    const {normalizeProxyConfig, toElectronProxyConfig} = require('./drive/proxy.cjs');
-    const driveDownloadsDir = path.join(storage.paths.userData, 'Guangya');
-    const driveSession = session.fromPartition('guangya-drive', {cache: false});
-    const driveProxyFile = path.join(driveDownloadsDir, 'proxy.json');
-    let driveProxyConfig = normalizeProxyConfig();
-    try {
-      driveProxyConfig = normalizeProxyConfig(JSON.parse(readFileSync(driveProxyFile, 'utf8')));
-    } catch{}
-    const applyDriveProxy = async(next, persist = false) => {
-      driveProxyConfig = normalizeProxyConfig(next);
-      if(persist) {
-        try {
-          mkdirSync(driveDownloadsDir, {recursive: true});
-          writeFileSync(driveProxyFile, JSON.stringify(driveProxyConfig));
-        } catch{}
-      }
-      await driveSession.setProxy(toElectronProxyConfig(driveProxyConfig));
-    };
-    let driveProxyReady = applyDriveProxy(driveProxyConfig, false);
-    app.on('login', (event, webContents, _details, authInfo, callback) => {
-      if(authInfo.isProxy && !webContents && driveProxyConfig.mode === 'custom' &&
-        driveProxyConfig.host === authInfo.host && driveProxyConfig.port === authInfo.port &&
-        driveProxyConfig.username) {
-        event.preventDefault();
-        callback(driveProxyConfig.username, driveProxyConfig.password);
-      }
-    });
-    driveSession.webRequest.onBeforeSendHeaders((details, callback) => {
-      const reqHeaders = {...details.requestHeaders};
-      const forwardedOrigin = reqHeaders['x-drive-origin'] || reqHeaders['X-Drive-Origin'];
-      if(forwardedOrigin) {
-        reqHeaders.Origin = forwardedOrigin;
-        delete reqHeaders['x-drive-origin'];
-        delete reqHeaders['X-Drive-Origin'];
-      }
-      callback({requestHeaders: reqHeaders});
-    });
-    const driveRequest = async(url, init) => {
-      await driveProxyReady;
-      if(driveProxyConfig.mode === 'direct') {
-        return fetch(url, init);
-      }
-      let nextInit = init;
-      if(init?.headers) {
-        const headers = new Headers(init.headers);
-        const rawOrigin = headers.get('origin');
-        if(rawOrigin) {
-          headers.delete('origin');
-          headers.set('x-drive-origin', rawOrigin);
-        }
-        nextInit = {...init, headers};
-      }
-      return driveSession.fetch(typeof url === 'string' ? url : url.href, nextInit);
-    };
+    const driveDownloadsDir = path.join(storage.paths.userData, 'History', 'Guangya');
+    const driveRequest = require('./portable/driveNetwork.cjs')(storage, (...args) => handleWillDownload(...args));
     const driveStorage = require('./drive/storage.cjs').createDriveStorage(storage.login, safeStorage);
+    const exporting = new Set();
+    let importing = false;
+    const updateActivity = () => transferActivity(importing || exporting.size > 0);
+    let exportsToTelegram;
     let transfers;
     const drive = require('./drive/bridge.cjs').createBridge(driveRequest, driveStorage, {
       run(...args) {
-        transfers ||= require('./drive/transfers.cjs').createTransfers(path.join(driveDownloadsDir, 'transfers'), safeStorage, active => transferActivity(active));
+        if(args[2].direction === 'toTelegram') {
+          exportsToTelegram ||= require('./drive/telegramExports.cjs').createExports(storage.toTelegram, path.join(storage.toTelegram, 'Parts'));
+          return exportsToTelegram.run(...args).then(result => {
+            if(args[2].action === 'start') exporting.add(args[0]);
+            if(args[2].action === 'suspend' || result.jobs && !result.jobs.some(job => ['running', 'sending'].includes(job.state))) {
+              exporting.delete(args[0]);
+            }
+            updateActivity();
+            return result;
+          });
+        }
+        transfers ||= require('./drive/transfers.cjs').createTransfers(storage.toCloud, safeStorage, active => {
+          importing = active;
+          updateActivity();
+        }, path.join(storage.toCloud, 'Parts'));
         return transfers.run(...args);
       }
     });
     const mediaPath = require('./drive/media.cjs').path;
+    const serveMedia = (pathname, range, signal, crossOrigin) =>
+      exportsToTelegram?.media(pathname, range, signal) || drive.media(pathname, range, signal, crossOrigin);
+    const media = require('./portable/media.cjs').createMedia(storage.root);
+    app.on('quit', () => media.close());
     protocol.handle(development ? 'http' : 'tweb', (request) => {
       const pathname = new URL(request.url).pathname;
       if(isAppUrl(request.url) && pathname.startsWith(mediaPath)) {
-        return drive.media(pathname, request.headers.get('range'), request.signal);
+        return serveMedia(pathname, request.headers.get('range'), request.signal);
+      }
+      if(!development && isAppUrl(request.url)) {
+        if(pathname === '/__media_cache') return media.handle(request);
+        if(pathname === '/__profile') return new Response('<!doctype html>', {
+          headers: {'content-type': 'text/html', 'content-security-policy': 'default-src \'none\''}
+        });
       }
       if(development) return net.fetch(request, {bypassCustomProtocolHandlers: true});
       const file = assetPath(webRoot, request.url);
@@ -345,7 +322,7 @@ if(!app.requestSingleInstanceLock()) {
               }
             });
           }
-          return drive.media(parsed.pathname, request.headers.get('range'), request.signal, true);
+          return serveMedia(parsed.pathname, request.headers.get('range'), request.signal, true);
         }
       }
       if(host === 'tweb-media.invalid' || host === 'tweb-cache.invalid') {
@@ -354,13 +331,12 @@ if(!app.requestSingleInstanceLock()) {
       return net.fetch(request, {bypassCustomProtocolHandlers: true});
     });
     session.defaultSession.setDownloadPath(storage.paths.downloads);
-    driveSession.setDownloadPath(storage.paths.downloads);
     const reservedDownloads = new Set();
     // The writer can finish before Chromium commits its temporary file.
     const receipts = new Map();
     const driveDownloads = new Map();
     const activeDriveDownloads = new Map();
-    const targets = require('./drive/downloadTargets.cjs').downloadTargets(storage.paths, async defaultPath => {
+    const targets = require('./drive/downloadTargets.cjs').downloadTargets({...storage.paths, device: path.join(storage.paths.userData, 'Device')}, async defaultPath => {
       const focused = BrowserWindow.getFocusedWindow();
       const parent = focused && !focused.isDestroyed() ? focused : mainWindow;
       const chosen = await dialog.showOpenDialog(parent, {
@@ -467,18 +443,20 @@ if(!app.requestSingleInstanceLock()) {
       }
     };
     session.defaultSession.on('will-download', handleWillDownload);
-    driveSession.on('will-download', handleWillDownload);
     session.defaultSession.on('file-system-access-restricted', (_event, _details, callback) => callback('deny'));
     const allowedPermissions = new Set(['media', 'notifications', 'fullscreen', 'clipboard-sanitized-write']);
     const folders = downloadFolders();
     const fromApp = (event) => mainWindow && event.sender === mainWindow.webContents &&
       event.senderFrame === mainWindow.webContents.mainFrame && isAppUrl(event.senderFrame.url);
+    ipcMain.handle('portable-storage', (event, action, category) => {
+      if(!fromApp(event)) throw Error('Invalid window');
+      return require('./portable/usage.cjs')(storage, media, action, category, mainWindow);
+    });
     ipcMain.handle('guangya', async(event, key, args, bytes) => {
       if(!fromApp(event)) return {error: 'Invalid'};
       if(args.op === 'setTransferConfig') {
         const cfg = args.config && typeof args.config === 'object' ? args.config : {};
-        driveProxyReady = applyDriveProxy(cfg, true);
-        await driveProxyReady;
+        await driveRequest.forAccount(key).update(cfg);
         return {};
       }
       if(args.op === 'setPowerSave') {
@@ -513,7 +491,10 @@ if(!app.requestSingleInstanceLock()) {
       if(args.op === 'download' && !targets.allows(args.dir)) return {error: 'Directory'};
       const result = await drive(key, args, bytes);
       if(args.op === 'logout' || result.error === 'Expired') {
-        transferActivity(false);
+        await exportsToTelegram?.suspend(key);
+        exporting.delete(key);
+        importing = false;
+        updateActivity();
         removeDriveDownloads(key);
         setDrivePowerSave(false);
       }
@@ -541,8 +522,7 @@ if(!app.requestSingleInstanceLock()) {
           queue.splice(index, 1);
           if(!queue.length) pendingDrive.delete(address);
         }, 60000).unref();
-        await driveProxyReady;
-        driveSession.downloadURL(result.url);
+        await driveRequest.forAccount(key).download(result.url);
         return {};
       }
       return result;
@@ -573,7 +553,7 @@ if(!app.requestSingleInstanceLock()) {
     });
     ipcMain.handle('download-paths', (event) => fromApp(event) && ({
       destination: storage.paths.downloads,
-      cache: path.join(storage.paths.userData, 'Service Worker', 'CacheStorage')
+      cache: storage.media
     }));
     ipcMain.handle('download-selected', (event, name) => fromApp(event) && folders.selected(name));
     ipcMain.handle('media-viewer-focus-main', (event) => {
@@ -662,6 +642,7 @@ if(!app.requestSingleInstanceLock()) {
       });
       callback(response === 1);
     });
+    if(!development) storage.profileView = await require('./portable/profile.cjs').prepareProfile(storage);
     createWindow();
     app.on('activate', () => {
       if(BrowserWindow.getAllWindows().length === 0) createWindow();

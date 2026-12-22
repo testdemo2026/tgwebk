@@ -266,6 +266,8 @@ listenMessagePort(serviceMessagePort, undefined, (source) => {
 watchCacheStoragesLifetime({
   onStorageError: async({storageName, error}) => {
     log(`Error clearing old cache in ${storageName}:`, error);
+    // A busy desktop disk can delay enumeration. Retry on the next sweep.
+    if(import.meta.env.VITE_DESKTOP_VERSION) return;
     log(`Clearing cache storage ${storageName}`);
 
     const windowClients = await getWindowClients();

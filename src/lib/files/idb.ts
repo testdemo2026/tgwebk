@@ -645,7 +645,14 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     // * have to wait while clearing or setting something
     const waitForTransactionComplete = mode === 'readwrite';
     if(waitForTransactionComplete) {
-      transaction.oncomplete = () => onComplete(/* 'transaction' */);
+      transaction.oncomplete = () => {
+        onComplete();
+        if(import.meta.env.VITE_DESKTOP_VERSION && /^(tweb-common|tweb-downloads)(_test)?$/.test(db.name)) {
+          const channel = new BroadcastChannel('tweb-portable-change');
+          channel.postMessage(db.name);
+          channel.close();
+        }
+      };
     }
 
     const callbackResult = callback(transaction.objectStore(storeName), onComplete, onError);

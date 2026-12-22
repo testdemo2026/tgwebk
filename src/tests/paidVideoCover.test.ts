@@ -20,7 +20,8 @@ function setup() {
     return Object.assign(Promise.resolve(inputFile), {addNotifyListener: vi.fn()});
   });
 
-  const {manager, invokeApi} = makeFileSendingManager(upload);
+  const pending: Record<string, unknown> = {};
+  const {manager, invokeApi} = makeFileSendingManager(upload, pending);
   invokeApi.mockImplementation(async(method: string) => {
     return method === 'messages.uploadMedia' ? {_: 'messageMediaPhoto', pFlags: {}, photo: COVER} : makeUpdates();
   });
@@ -37,7 +38,7 @@ function setup() {
   } as any);
   vi.spyOn(manager as any, 'sendUploadAction').mockImplementation(noop);
 
-  return {manager, invokeApi, uploaded};
+  return {manager, invokeApi, uploaded, pending};
 }
 
 async function sendVideo(manager: ReturnType<typeof setup>['manager'], stars?: number) {
@@ -71,6 +72,41 @@ describe('a video with a thumbnail and a cover', () => {
       thumb: thumbFile,
       video_cover: {_: 'inputPhoto', id: COVER.id}
     });
+  });
+
+  test('ordered uploads overlap and wait for the earlier Telegram receipt before sending', async() => {
+    const {manager, invokeApi, pending, uploaded} = setup();
+    pending['1'] = {};
+    const received: string[] = [];
+    let confirm: () => void;
+    const gate = new Promise<void>(resolve => confirm = resolve);
+    invokeApi.mockImplementation(async(_method: string, args: {message: string}) => {
+      received.push(args.message);
+      if(received.length === 1) await gate;
+      return makeUpdates();
+    });
+    const groups = ['__first__.mp4', 'second.mp4'].map(name => ({
+      peerId, isMedia: true, sendFileDetails: [{file: new File(['clip'], name, {type: 'video/mp4'}), fileCaption: name}]
+    }));
+    const all = manager.sendOrderedGroups(groups);
+    await vi.waitFor(() => expect(received).toEqual(['__first__.mp4']));
+    expect(uploaded).toHaveLength(2);
+    confirm();
+    await all;
+    expect(received).toEqual(['__first__.mp4', 'second.mp4']);
+  });
+
+  test('a deleted upload does not send when its position in the queue opens', async() => {
+    const {manager, invokeApi, pending, uploaded} = setup();
+    pending['1'] = {};
+    let release: () => void;
+    const wait = new Promise<void>(resolve => release = resolve);
+    const sent = manager.sendFile({peerId, file: new File(['clip'], 'clip.mp4'), isMedia: true}, wait);
+    await vi.waitFor(() => expect(uploaded).toHaveLength(1));
+    delete pending['1'];
+    release();
+    await sent;
+    expect(invokeApi).not.toHaveBeenCalled();
   });
 
   test('sent for free, carries both as before', async() => {

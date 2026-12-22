@@ -91,6 +91,13 @@ describe('an album with a file that cannot be sent', () => {
     expect(messages.map((message) => message.error?.type)).toEqual([type, type, type]);
   });
 
+  test('keeps literal file captions paired with their items after cancellation', async() => {
+    const {manager, calls} = setup({cancel: [0], slow: [1]});
+    const sendFileDetails = files(3).map((file, i) => ({...file, fileCaption: '__clip__' + i + '.mp4'}));
+    await manager.sendGrouped({peerId, sendFileDetails});
+    expect(sentMedia(calls)[0].map((item: any) => item.message)).toEqual(['__clip__1.mp4', '__clip__2.mp4']);
+  });
+
   test('a cancelled file is left out and the rest is sent', async() => {
     const {manager, messages, calls} = setup({cancel: [1]});
 

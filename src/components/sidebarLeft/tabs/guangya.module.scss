@@ -1440,6 +1440,47 @@
   }
 }
 
+.vaultEntry {
+  display: flex;
+  flex: 1;
+  overflow: auto;
+  padding: 24px var(--gutter);
+
+  > div {
+    margin: auto;
+    inline-size: min(100%, 360px);
+    text-align: center;
+  }
+
+  h2 {
+    margin-block: 16px 30px;
+    font-size: var(--font-size-20);
+    font-weight: 600;
+  }
+
+  :global(.input-field) {
+    margin-block: 0 24px;
+    text-align: start;
+  }
+
+  > div > button {
+    display: block;
+    margin-inline: auto;
+    inline-size: min(100%, 200px);
+  }
+}
+
+.vaultLock {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 88px;
+  block-size: 88px;
+  border-radius: 50%;
+  color: var(--primary-color);
+  background: var(--light-primary-color);
+  font-size: 48px;
+}
+
 .main {
   display: flex;
   flex-direction: column;
@@ -2289,6 +2330,51 @@
   flex: none;
   font-size: 16px;
   color: var(--primary-color);
+}
+
+.sheet.folderPicker {
+  inline-size: min(30rem, 100%);
+  padding: 1rem;
+  border-radius: 1rem;
+
+  .dialogTitle {
+    gap: .75rem;
+    margin-block-end: .75rem;
+
+    h3 {
+      flex: 1;
+      margin: 0;
+      font-size: var(--font-size-18);
+      font-weight: var(--font-weight-bold);
+    }
+
+    :global(.btn-transparent) {
+      gap: .375rem;
+      flex-shrink: 0;
+      margin-inline-end: -.5rem;
+    }
+  }
+
+  :global(.popup-close), .square {
+    color: var(--secondary-text-color);
+    border-radius: 50%;
+  }
+
+  .inline { margin-block-end: .75rem; }
+  .inline :global(.input-field) { flex: 1; min-inline-size: 0; margin: 0; }
+
+  .footer {
+    margin-block-start: 1rem;
+    padding: 0;
+    gap: .5rem;
+
+    :global(.btn-primary) {
+      height: 2.5rem;
+      padding-inline: 1rem;
+      font-size: var(--font-size-14);
+      border-radius: .625rem;
+    }
+  }
 }
 
 .sheet.linkTask {

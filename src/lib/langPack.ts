@@ -178,9 +178,9 @@ namespace I18n {
       // Older cached packs lack or carry stale client-only download and drive labels.
       const driveAll = langPack.strings.find(({key}) => key === 'Drive.All');
       const outdatedDriveAll = driveAll && 'value' in driveAll && (driveAll.value === '全选本页' || driveAll.value === 'Select this page');
-      if(!langPack.strings.some(({key}) => key === 'Transfers.MediaHint') ||
+      if(!langPack.strings.some(({key}) => key === 'Transfers.ResetTransfer') ||
         !langPack.strings.some(({key}) => key === 'Downloads.ActiveTab') ||
-        !langPack.strings.some(({key}) => key === 'Drive.TransferPreferences') ||
+        !langPack.strings.some(({key}) => key === 'Drive.OrderCompletion') ||
         !langPack.strings.some(({key}) => key === 'Drive.DeleteCompletedDownloadsHint') ||
         !langPack.strings.some(({key}) => key === 'DocumentViewer.DownloadRequested') || outdatedDriveAll) {
         const [local] = await importLocalStrings();

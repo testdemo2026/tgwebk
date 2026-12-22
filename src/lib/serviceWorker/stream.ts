@@ -58,6 +58,7 @@ const streams: Map<StreamId, Stream> = new Map();
 class Stream {
   private destroyDebounced: DebounceReturnType<() => void>;
   private id: StreamId;
+  private cacheSuffix = '';
   private limitPart: number;
   private loadedOffsets: Set<number> = new Set();
   private shouldPatchMp4: boolean | number;
@@ -146,6 +147,7 @@ class Stream {
       return Promise.resolve();
     }
 
+    if(this.cacheSuffix === '&unavailable=1') return Promise.resolve(undefined);
     const key = this.getChunkKey(alignedOffset, limit);
     return cacheStorage.getFile(key).then((blob: Blob) => {
       return fromPreload ? new Uint8Array() : readBlobAsUint8Array(blob);
@@ -177,11 +179,15 @@ class Stream {
   }
 
   private saveChunkToCache(deferred: Promise<Uint8Array>, alignedOffset: number, limit: number) {
+    const key = this.getChunkKey(alignedOffset, limit);
+    if(this.cacheSuffix === '&unavailable=1') return;
     return deferred.then((bytes) => {
-      const key = this.getChunkKey(alignedOffset, limit);
       const response = new Response(bytes as BodyInit);
 
-      return cacheStorage.save({entryName: key, response, size: bytes.length, contentType: 'application/octet-stream'});
+      return cacheStorage.save({
+        entryName: key, response, size: bytes.length, contentType: 'application/octet-stream',
+        category: this.info.cacheCategory || (this.info.mimeType?.startsWith('audio/') ? 'Audio' : 'Videos')
+      });
     }).catch(() => {}); // best-effort cache write; a failed/cancelled chunk must not surface as an unhandled rejection
   }
 
@@ -292,7 +298,11 @@ class Stream {
   }
 
   private getChunkKey(alignedOffset: number, limit: number) {
-    return this.id + '?offset=' + alignedOffset + '&limit=' + limit;
+    return this.id + '?offset=' + alignedOffset + '&limit=' + limit + this.cacheSuffix;
+  }
+
+  public setCacheSuffix(suffix: string) {
+    this.cacheSuffix = suffix;
   }
 
   public patchChromiumMp4() {
@@ -333,6 +343,20 @@ export function refuseNavigation(event: FetchEvent) {
   return true;
 }
 
+// The document in the account manager is authoritative. Never publish a
+// complete file based on a length supplied by a media URL.
+export async function mediaCacheSuffix(docId: DocId, accountNumber: ActiveAccountNumber) {
+  if(!import.meta.env.VITE_DESKTOP_VERSION) return '';
+  try {
+    const info = await serviceMessagePort.invoke('mediaCacheInfo', {docId, accountNumber}, undefined, getMtprotoMessagePort(), undefined, 3000);
+    if(info.owner) {
+      const format = STREAMABLE_MIME_TYPE.test(info.mime) ? '&format=' + info.mime : '';
+      return '&owner=' + info.owner + '&total=' + (info.size || 0) + format;
+    }
+  } catch{}
+  return '&unavailable=1';
+}
+
 export default function onStreamFetch(event: FetchEvent, params: string, search: string) {
   if(refuseNavigation(event)) {
     return;
@@ -346,7 +370,10 @@ export default function onStreamFetch(event: FetchEvent, params: string, search:
     // Theoretically should never happen otherwise
     if(client?.type === 'window') info.accountNumber = await getClientAccount(client);
 
+    const suffix = import.meta.env.VITE_DESKTOP_VERSION && info.dcId ?
+      await mediaCacheSuffix((info.location as InputFileLocation.inputDocumentFileLocation).id, info.accountNumber) : '';
     const stream = Stream.get(info);
+    stream.setCacheSuffix(suffix);
 
     if(search === '_crbug1250841') {
       stream.patchChromiumMp4();

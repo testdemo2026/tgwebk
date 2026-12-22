@@ -176,22 +176,31 @@ export function DownloadList(props: {managers: AppManagers, close: () => void, o
       else next.delete(task);
       setSelected(next);
     };
-    const jump = () => {
+    const jump = async() => {
+      const {peerId, mid} = source;
+      let lastMsgId = mid;
+      if(task.exportInfo) {
+        const {appMessagesIdsManager, appPeersManager} = props.managers;
+        lastMsgId = await appMessagesIdsManager.generateMessageId(mid, await appPeersManager.isChannel(peerId) ? peerId.toChatId() : undefined);
+        if(isSessionLeaving(session)) return;
+      }
       props.close();
-      appImManager.setInnerPeer({peerId: source.peerId, lastMsgId: source.mid});
+      appImManager.setInnerPeer({peerId, lastMsgId, threadId: task.exportInfo?.threadId});
     };
     const openable = /\.(mp4|mkv|webm|mov|m4v|avi|mp3|m4a|wav|flac|ogg|opus|jpeg|jpg|gif|png|webp)$/i.test(data.name);
     const retryLabel = () => task.control ? phase() === 'failed' ? 'Drive.RetryTask' : 'Downloads.Continue' :
       data.partSize ? 'Downloads.Continue' : 'Downloads.Restart';
     const Stats = () => <>
-      <Show when={data.guangyaId}>
-        <span class={driveStyles.transferTag} dir="ltr">{'tg->光鸭'}</span>{' '}
+      <Show when={data.guangyaId || task.exportInfo}>
+        <span class={driveStyles.transferTag} dir="ltr">{task.exportInfo ? '光鸭->tg' : 'tg->光鸭'}</span>{' '}
       </Show>
       <span class={driveStyles.transferTag} data-fast={data.fast}>{i18n(data.upload ? data.fast ? 'Transfers.Fast' : 'Transfers.Upload' : data.fast ? 'Downloads.Fast' : 'Downloads.Normal')}</span>
       {' · '}
       <Show when={!done()}>{percent()}% · {formatBytes(progress().done)} / </Show>
       {formatBytes(progress().total)}
-      <Show when={data.upload && phase() === 'failed'}> · {i18n('Transfers.Failed')}</Show>
+      <Show when={task.exportInfo}> · {task.exportInfo?.target}</Show>
+      <Show when={task.exportInfo?.detail}> · {task.exportInfo?.detail}</Show>
+      <Show when={data.upload && !task.exportInfo && phase() === 'failed'}> · {i18n('Transfers.Failed')}</Show>
       <Show when={speed() > 0}>
         {' · '}{i18n('Downloads.Rate', [formatBytes(speed())])}
         <Show when={progress().total > progress().done}>
@@ -209,7 +218,7 @@ export function DownloadList(props: {managers: AppManagers, close: () => void, o
           </label>
         </Show>
         <TransferLine compact name={data.name} size={progress().total} position={done() ? undefined : progress().done}
-          state={i18n(data.upload && running() ? progress().done === progress().total ? 'Transfers.Sending' : 'Transfers.Uploading' :
+          state={task.exportInfo?.skipped ? '已跳过' : i18n(data.upload && running() ? progress().done === progress().total ? 'Transfers.Sending' : 'Transfers.Uploading' :
             running() && task.control && progress().done === progress().total ? 'Drive.Uploading' : running() ? 'Downloads.ActiveTab' : phase() === 'failed' ? 'Downloads.FailedTab' : labels[phase()])}
           tone={done() ? 'done' : phase()} metadata={<Stats />}>
           <Show when={phase() === 'waiting' && data.fast && !data.upload}>

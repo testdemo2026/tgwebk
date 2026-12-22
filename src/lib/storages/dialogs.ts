@@ -1156,15 +1156,16 @@ export default class DialogsStorage extends AppManager {
     const {peerId} = dialog;
     message ||= this.appMessagesManager.getMessageByPeer(peerId, dialog.top_message);
 
+    // The chat list previews the post beneath the local "You joined" notice.
+    if(message?._ === 'messageService' && message.action._ === 'messageActionChannelJoined') {
+      message = this.getDialogMessageForState(dialog);
+    }
+
     let date = (message as Message.message | Message.messageService)?.date || 0;
-    if(isDialog(dialog)) {
-      const channelId = this.appPeersManager.isChannel(peerId) && peerId.toChatId();
-      if(channelId) {
-        const channel = this.appChatsManager.getChat(channelId) as Chat.channel;
-        if(channel.date && channel.date > date) {
-          date = channel.date;
-        }
-      }
+    // Joining a channel doesn't make its last post newer.
+    if(!date && isDialog(dialog) && this.appPeersManager.isChannel(peerId)) {
+      const channel = this.appChatsManager.getChat(peerId.toChatId()) as Chat.channel;
+      date = channel.date || 0;
     }
 
     if(

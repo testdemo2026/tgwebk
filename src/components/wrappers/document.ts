@@ -1,3 +1,4 @@
+import {messageOrigin} from '@lib/files/mediaOrigin';
 import {isIpRevealingExtension, isIpRevealingMimeType} from '@environment/ipRevealingDocuments';
 import MEDIA_MIME_TYPES_SUPPORTED from '@environment/mediaMimeTypesSupport';
 import {CancellablePromise} from '@helpers/cancellablePromise';
@@ -138,6 +139,7 @@ export default async function wrapDocument({
   const noAutoDownload = autoDownloadSize === 0;
 
   const doc = docOverride ?? (((message.media as MessageMedia.messageMediaDocument).document || ((message.media as MessageMedia.messageMediaWebPage).webpage as WebPage.webPage).document) as MyDocument);
+  if(import.meta.env.VITE_DESKTOP_VERSION) messageOrigin(rootScope.myId, apiManagerProxy, message, doc);
   uploadingFileName ??= message?.uploadingFileName?.[0];
   if(isPlayableDocument(doc)) {
     return createAudioElement({

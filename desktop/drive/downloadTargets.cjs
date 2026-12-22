@@ -4,7 +4,7 @@ const path = require('node:path');
 // Only a native selection can grant a custom destination. A one-off choice
 // lasts for this run and never replaces the remembered settings selection.
 function downloadTargets(paths, pick) {
-  const file = path.join(paths.userData, 'download-directories.json');
+  const file = path.join(paths.device || paths.userData, 'download-directories.json');
   const approved = new Set([paths.downloads]);
   const routes = new Map();
   let defaults = new Map();

@@ -20,6 +20,7 @@ type CacheStorageDbConfigEntry = {
 };
 
 type SaveArgs = {
+  category?: string;
   entryName: string;
   response: Response;
   size: number;
@@ -116,7 +117,7 @@ export default class CacheStorageController implements FileStorage {
 
   // private log: ReturnType<typeof logger> = logger('CS');
 
-  constructor(private dbName: CacheStorageDbName) {
+  constructor(private dbName: CacheStorageDbName, private account?: () => number | string) {
     if(Modes.test) {
       this.dbName += '_test';
     }
@@ -139,8 +140,8 @@ export default class CacheStorageController implements FileStorage {
     return this.config?.encryptable;
   }
 
-  private static async encrypt(blob: Blob) {
-    const key = await EncryptionKeyStore.get();
+  private static async encrypt(blob: Blob, targetKey?: CryptoKey) {
+    const key = targetKey || await EncryptionKeyStore.get();
     const dataAsBuffer = await readBlobAsUint8Array(blob);
 
     const type = blob.type;
@@ -175,6 +176,35 @@ export default class CacheStorageController implements FileStorage {
     return new Blob([result], {type});
   }
 
+  // The desktop keeps resume parts outside the disposable media stores.
+  // While all writers are paused, convert one verified part at a time. A
+  // partial or unreadable part is a cache miss, never a completed download.
+  public static async rotateResumeParts(encrypted: boolean, targetKey?: CryptoKey) {
+    if(!import.meta.env.VITE_DESKTOP_VERSION) return;
+    const controller = new CacheStorageController('cachedFiles');
+    try {
+      const cache = await controller.openDatabase() as Cache & {resumeKeys?: () => Promise<string[]>};
+      if(!cache.resumeKeys) return;
+      for(const key of await cache.resumeKeys()) {
+        const response = await cache.match(key);
+        if(!response) continue;
+        let blob = await response.blob();
+        if(encrypted) {
+          try {
+            blob = await this.decrypt(blob);
+          } catch{
+            await cache.delete(key);
+            continue;
+          }
+        }
+        if(targetKey) blob = await this.encrypt(blob, targetKey);
+        await cache.put(key, new Response(blob, {headers: response.headers}));
+      }
+    } finally {
+      controller.forget();
+    }
+  }
+
   private getDisabledPromises() {
     return [CacheStorageController.disabledPromise, CacheStorageController.disabledPromisesByKey.get(this.dbName)].filter(Boolean);
   }
@@ -192,14 +222,21 @@ export default class CacheStorageController implements FileStorage {
     return this.openDbPromise ?? (this.openDbPromise = caches.open(this.dbName));
   }
 
+  private entryPath(entryName: string) {
+    const path = getEntryRequestPath(entryName);
+    const account = this.account?.();
+    return account && import.meta.env.VITE_DESKTOP_VERSION && !entryName.startsWith('resume-v1_') ?
+      path + (path.includes('?') ? '&' : '?') + 'owner=' + account : path;
+  }
+
   public delete(entryName: string) {
-    return this.timeoutOperation((cache) => cache.delete(getEntryRequestPath(entryName)));
+    return this.timeoutOperation((cache) => cache.delete(this.entryPath(entryName)));
   }
 
   /**
    * Requires reconnection in order to save to disc again
    */
-  public deleteAll() {
+  public deleteAll(wipe = false) {
     this.openDbPromise = undefined;
     return caches.delete(this.dbName);
   }
@@ -214,6 +251,11 @@ export default class CacheStorageController implements FileStorage {
     const batchSize = 10;
 
     await this.timeoutOperation(async(cache) => {
+      const metadata = (cache as Cache & {metadata?: () => Promise<{request: Request, response: Response}[]>}).metadata;
+      if(metadata) {
+        for(const row of await metadata()) await callback({...row, cache});
+        return;
+      }
       const allKeys = await cache.keys();
 
       let prevTime = performance.now();
@@ -238,14 +280,14 @@ export default class CacheStorageController implements FileStorage {
   }
 
   public async has(entryName: string) {
-    const response = await this.timeoutOperation((cache) => cache.match(getEntryRequestPath(entryName)));
+    const response = await this.timeoutOperation((cache) => cache.match(this.entryPath(entryName)));
     return !!response;
   }
 
   public async get(entryName: string) {
     await this.waitToEnable();
 
-    const response = await this.timeoutOperation((cache) => cache.match(getEntryRequestPath(entryName)));
+    const response = await this.timeoutOperation((cache) => cache.match(this.entryPath(entryName)));
     if(!response) return undefined;
 
     if(this.config?.encryptable && await DeferredIsUsingPasscode.isUsingPasscode()) {
@@ -262,7 +304,7 @@ export default class CacheStorageController implements FileStorage {
     return response;
   }
 
-  public async save({entryName, response, size, contentType}: SaveArgs) {
+  public async save({entryName, response, size, contentType, category}: SaveArgs) {
     await this.waitToEnable();
 
     // Avoids modifying read-only headers (e.g. the response returned from `fetch`)
@@ -271,6 +313,7 @@ export default class CacheStorageController implements FileStorage {
         ...Object.fromEntries(response.headers),
         [HTTPHeaderNames.cachedTime]: Math.floor(Date.now() / 1000 | 0).toString(),
         [HTTPHeaderNames.contentLength]: size.toString(),
+        ...(category && import.meta.env.VITE_DESKTOP_VERSION ? {'X-Media-Category': category} : {}),
         ...(contentType ? {[HTTPHeaderNames.contentType]: contentType} : {})
       },
       status: response.status,
@@ -281,14 +324,14 @@ export default class CacheStorageController implements FileStorage {
       result = new Response(
         await CacheStorageController.encrypt(await response.blob()),
         {
-          headers: result.headers,
+          headers: import.meta.env.VITE_DESKTOP_VERSION ? {...Object.fromEntries(result.headers), 'X-Tweb-Encrypted': '1'} : result.headers,
           status: result.status,
           statusText: result.statusText
         }
       );
     }
 
-    return this.timeoutOperation((cache) => cache.put(getEntryRequestPath(entryName), result), undefined, size);
+    return this.timeoutOperation((cache) => cache.put(this.entryPath(entryName), result), undefined, size);
   }
 
   public getFile(fileName: string, method: 'blob' | 'json' | 'text' = 'blob'): Promise<any> {
@@ -312,7 +355,7 @@ export default class CacheStorageController implements FileStorage {
     });
   }
 
-  public saveFile(fileName: string, blob: Blob | Uint8Array) {
+  public saveFile(fileName: string, blob: Blob | Uint8Array, category?: string) {
     // return Promise.resolve(blobConstruct([blob]));
     if(!(blob instanceof Blob)) {
       blob = blobConstruct(blob);
@@ -320,7 +363,7 @@ export default class CacheStorageController implements FileStorage {
 
     const response = new Response(blob);
 
-    return this.save({entryName: fileName, response, size: blob.size}).then(() => blob as Blob);
+    return this.save({entryName: fileName, category, response, size: blob.size}).then(() => blob as Blob);
   }
 
   // * `bytes` is only for accounting (see memoryStats): the counters follow the UNDERLYING
@@ -367,12 +410,12 @@ export default class CacheStorageController implements FileStorage {
     });
   }
 
-  public prepareWriting(fileName: string, fileSize: number, mimeType: string) {
+  public prepareWriting(fileName: string, fileSize: number, mimeType: string, category?: string) {
     return {
       deferred: deferredPromise<Blob>(),
       getWriter: () => {
         const writer = new MemoryWriter(mimeType, fileSize, (blob) => {
-          return this.saveFile(fileName, blob).catch(() => blob);
+          return this.saveFile(fileName, blob, category).catch(() => blob);
         });
 
         return writer;
@@ -392,7 +435,7 @@ export default class CacheStorageController implements FileStorage {
 
     await Promise.all(storageNames.map(async(storageName) => {
       const storage = new CacheStorageController(storageName);
-      await storage.deleteAll();
+      await storage.deleteAll(true);
     }));
   }
 
@@ -442,7 +485,7 @@ export default class CacheStorageController implements FileStorage {
         // * it - a Blob read from it (a picture on screen), another tab's handle - in the clear when it was, after the
         // * passcode is turned on. An entry deleted from the handle goes at once unless it is in use itself. Not waited
         // * for: a large cache takes long to list, if it can be listed at all
-        cachePromise.then((cache) => CacheStorageController.deleteEntries(cache), noop);
+        if(!import.meta.env.VITE_DESKTOP_VERSION) cachePromise.then((cache) => CacheStorageController.deleteEntries(cache), noop);
       } catch(e) {
         console.error(e);
       } finally {

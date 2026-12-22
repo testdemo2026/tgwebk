@@ -593,3 +593,21 @@ test('normalizes drive proxy settings and defaults to direct connection', () => 
   assert.equal(normalized.host, '127.0.0.1');
   assert.equal(normalized.username, 'u');
 });
+
+test('a transfer waits for a directory listing without a Busy round trip', async() => {
+  const key = randomUUID();
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const bridge = createBridge(async url => {
+    if(url.endsWith('/user/me')) return Response.json({sub: 'fixture'});
+    started.resolve();
+    await gate.promise;
+    return Response.json({data: {list: []}});
+  }, {load: async() => ({access_token: 'fixture'})}, {run: async() => ({ok: true})});
+  const listing = bridge(key, {op: 'files'});
+  await started.promise;
+  const transfer = bridge(key, {op: 'telegramTransfer', action: 'list'});
+  gate.resolve();
+  await listing;
+  assert.deepEqual(await transfer, {ok: true});
+});

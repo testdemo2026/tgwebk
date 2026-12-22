@@ -368,6 +368,11 @@ export class AppDocsManager extends AppManager {
    * A document the service worker asks for by an id out of a URL, which a page or a file being played can name as
    * well: only one the app has, by its id - never an object put in its place
    */
+  public getMediaCacheInfo(docId: DocId) {
+    const doc = this.getDocById(docId);
+    return {owner: this.rootScope.myId, size: doc?.size, mime: doc?.mime_type};
+  }
+
   public getDocById(docId: DocId): MyDocument {
     if((typeof(docId) === 'string' || typeof(docId) === 'number') && Object.prototype.hasOwnProperty.call(this.docs, docId)) {
       return this.docs[docId];

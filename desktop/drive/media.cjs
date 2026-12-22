@@ -55,10 +55,11 @@ function createMedia(request) {
   function clear(owner) {
     for(const [key, link] of links) if(link.owner === owner) remove(key);
   }
-  async function fetchUpstream(target, range, signal, withReferer = true) {
+  async function fetchUpstream(owner, target, range, signal, withReferer = true) {
+    const send = request.forAccount ? request.forAccount(owner.key || owner).request : request;
     let current = target;
     for(let hop = 0; hop <= 5; ++hop) {
-      const result = await request(current, {
+      const result = await send(current, {
         headers: {
           ...(withReferer && {origin: 'https://www.guangyapan.com', referer: 'https://www.guangyapan.com/'}),
           'accept-encoding': 'identity', ...(range && {range})
@@ -154,10 +155,10 @@ function createMedia(request) {
     const combined = signal ? AbortSignal.any([signal, link.controller.signal]) : link.controller.signal;
     const looksHls = kind === 'hls' || (kind === 'video' && /\.m3u8$/i.test(url.pathname));
     try {
-      let {result, finalUrl} = await fetchUpstream(url, looksHls ? undefined : range, combined);
+      let {result, finalUrl} = await fetchUpstream(owner, url, looksHls ? undefined : range, combined);
       if(kind === 'image' && result && (result.status === 401 || result.status === 403) && links.has(key)) {
         await result.body?.cancel();
-        ({result, finalUrl} = await fetchUpstream(url, range, combined, false));
+        ({result, finalUrl} = await fetchUpstream(owner, url, range, combined, false));
       }
       if(!result || ![200, 206].includes(result.status) || !links.has(key)) {
         await result?.body?.cancel();
@@ -167,7 +168,7 @@ function createMedia(request) {
       if((looksHls || (kind === 'video' && /mpegurl|m3u/.test(mime || '')))) {
         if(result.status === 206) {
           await result.body?.cancel();
-          ({result, finalUrl} = await fetchUpstream(finalUrl, undefined, combined));
+          ({result, finalUrl} = await fetchUpstream(owner, finalUrl, undefined, combined));
           if(!result || result.status !== 200 || !links.has(key)) {
             await result?.body?.cancel();
             return new Response(null, {status: 502});
@@ -195,4 +196,4 @@ function createMedia(request) {
   return {register, clear, serve};
 }
 
-module.exports = {createMedia, path};
+module.exports = {createMedia, path, isSafeHttps};

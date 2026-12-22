@@ -13,6 +13,7 @@ if(process.isMainFrame) {
     setTitleBarTheme: (frameName, dark) => ipcRenderer.invoke('cloud-drive-titlebar-theme', frameName, !!dark)
   });
   contextBridge.exposeInMainWorld('desktopDownloads', {
+    storage: (action, category) => ipcRenderer.invoke('portable-storage', action, category),
     saved: (key) => ipcRenderer.invoke('download-saved', key),
     show: (name, size, directory, open) => ipcRenderer.invoke('download-show', name, size, directory, open),
     paths: () => ipcRenderer.invoke('download-paths'),

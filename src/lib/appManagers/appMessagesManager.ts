@@ -192,6 +192,7 @@ export enum HistoryType {
 };
 
 export type SendFileDetails = {
+  fileCaption?: string,
   file: File | Blob | MyDocument,
 } & Partial<{
   duration: number,
@@ -3603,7 +3604,76 @@ export class AppMessagesManager extends AppManager {
     return Promise.all(promises).then(noop);
   }
 
-  public async sendFile(options: SendFileArgs) {
+  // Receipts use server ids, never local pending ids or cached messages.
+  public async checkDriveReceipts(peerId: PeerId, threadId: number, receipts: {mid: number, doc: string}[]) {
+    const result = await this.requestMessagesById(peerId, receipts.map(({mid}) => ({_: 'inputMessageID', id: mid})));
+    if(!('messages' in result)) throw new Error('Unconfirmed');
+    const invalid: number[] = [];
+    for(const {mid, doc} of receipts) {
+      const message = result.messages.find(item => item.id === mid);
+      if(!message) throw new Error('Unconfirmed');
+      if(message._ === 'messageEmpty') {
+        invalid.push(mid);
+        continue;
+      }
+      if(this.getMessagePeer(message) !== peerId) throw new Error('Unconfirmed');
+      const reply = message.reply_to;
+      const topic = reply?._ === 'messageReplyHeader' && reply.pFlags.forum_topic ?
+        reply.reply_to_top_id || reply.reply_to_msg_id : getServerMessageId(GENERAL_TOPIC_ID);
+      if(message._ !== 'message' || message.media?._ !== 'messageMediaDocument' ||
+        String(message.media.document?.id) !== doc || threadId && topic !== getServerMessageId(threadId)) invalid.push(mid);
+    }
+    return invalid;
+  }
+
+  public async sendDriveVideo(args: {
+    peerId: PeerId, threadId?: number, randomId: string, file: InputFile.inputFile | InputFile.inputFileBig, mime: string,
+    caption: string, video?: {duration: number, width: number, height: number}, thumb?: Blob
+  }) {
+    const {peerId, threadId, randomId, file, mime, video, caption} = args;
+    if(!await this.canSendToPeer(peerId, threadId, video ? 'send_videos' : 'send_docs')) throw new Error('Permission');
+    const options: MessageSendingParams = {peerId, threadId};
+    await this.checkSendOptions(options);
+    const attributes: DocumentAttribute[] = [];
+    if(video) attributes.push({
+      _: 'documentAttributeVideo', duration: video.duration, w: video.width, h: video.height,
+      pFlags: {supports_streaming: mime === 'video/mp4' || undefined}
+    });
+    attributes.push({_: 'documentAttributeFilename', file_name: file.name});
+    const peer = this.appPeersManager.getInputPeerById(peerId);
+    const cover = args.thumb && await this.uploadThumbAndCover({blob: args.thumb, peer, isCover: true}).catch(noop);
+    const result = await this.apiManager.invokeApi('messages.sendMedia', {
+      peer, reply_to: options.replyTo, random_id: randomId, message: caption,
+      media: {
+        _: 'inputMediaUploadedDocument', file, attributes, mime_type: mime,
+        thumb: cover ? cover.file : undefined,
+        video_cover: cover ? cover.coverPhoto : undefined,
+        pFlags: {force_file: !video || undefined}
+      }
+    });
+    let mid: number, doc: string;
+    if(result._ === 'updates' || result._ === 'updatesCombined') {
+      for(const update of result.updates) {
+        if(update._ === 'updateMessageID' && String(update.random_id) === randomId) mid = update.id;
+      }
+      for(const update of result.updates) {
+        if(update._ !== 'updateNewMessage' && update._ !== 'updateNewChannelMessage') continue;
+        const message = update.message;
+        if(message._ === 'message' && message.id === mid && this.getMessagePeer(message) === peerId &&
+          message.media?._ === 'messageMediaDocument' && message.media.document?._ === 'document') {
+          doc = String(message.media.document.id);
+        }
+      }
+    } else if(result._ === 'updateShortSentMessage' && result.media?._ === 'messageMediaDocument' && result.media.document?._ === 'document') {
+      mid = result.id;
+      doc = String(result.media.document.id);
+    }
+    this.apiUpdatesManager.processUpdateMessage(result);
+    if(!mid || !doc) throw new Error('Unconfirmed');
+    return {mid, doc};
+  }
+
+  public async sendFile(options: SendFileArgs, previous?: Promise<void>) {
     if(options.stars && options.isAnimated) {
       // * paid media can only contain photos and plain videos, the server rejects
       // * animated documents with EXTENDED_MEDIA_TYPE_INVALID — send the GIF as a silent video
@@ -3671,6 +3741,8 @@ export class AppMessagesManager extends AppManager {
       [caption, entities] = parseMarkdown(caption, entities);
     }
 
+    // Generated names are literal, including underscores and Markdown delimiters.
+    if(!caption && options.fileCaption) caption = options.fileCaption;
     const mediaTempId = options.mediaTempId ?? message.id;
 
     const documentAndMeta = this.makeDocumentAndMetaForSendingFile({
@@ -4028,7 +4100,12 @@ export class AppMessagesManager extends AppManager {
       };
 
       const send = () => {
-        sentDeferred.then((inputMedia) => {
+        const delivered = sentDeferred.then(async(inputMedia) => {
+          if(previous) {
+            await previous;
+            // The user can delete a fully uploaded file while it waits for its turn.
+            if(!this.pendingByRandomId[message.random_id]) return;
+          }
           if(!activeEphemeralContext) {
             this.setTyping(peerId, {_: 'sendMessageCancelAction'}, undefined, options.threadId);
           }
@@ -4087,6 +4164,8 @@ export class AppMessagesManager extends AppManager {
           () => messagePromise.resolve(),
           (err) => messagePromise.reject(err)
         );
+        if(!previous) void delivered.catch(noop);
+        return delivered;
       };
 
       if(options.confirmedPaymentResult?.canUndo) {
@@ -4107,7 +4186,8 @@ export class AppMessagesManager extends AppManager {
           }
         });
       } else {
-        send();
+        const delivered = send();
+        if(previous) await delivered;
       }
     }
 
@@ -4387,6 +4467,17 @@ export class AppMessagesManager extends AppManager {
     return getPhotoInput(photo);
   }
 
+  // Upload the groups concurrently. Only the final send waits for its turn.
+  public async sendOrderedGroups(groups: Parameters<AppMessagesManager['sendGrouped']>[0][]) {
+    let previous = Promise.resolve();
+    for(const group of groups) {
+      const sent = this.sendGrouped(group, previous);
+      // A later failed upload must not let the next group pass an earlier one.
+      previous = Promise.allSettled([previous, sent]).then(noop);
+    }
+    await previous;
+  }
+
   public async sendGrouped(options: MessageSendingParams & {
     isMedia?: boolean,
     entities?: MessageEntity[],
@@ -4394,7 +4485,7 @@ export class AppMessagesManager extends AppManager {
     sendFileDetails: SendFileDetails[],
     clearDraft?: boolean,
     stars?: number
-  }) {
+  }, previous?: Promise<void>) {
     let {peerId} = options;
     peerId = this.appPeersManager.getPeerMigratedTo(peerId) || peerId;
     options.peerId = peerId;
@@ -4438,7 +4529,7 @@ export class AppMessagesManager extends AppManager {
     }
 
     if(options.sendFileDetails.length === 1) {
-      return this.sendFile({...options, ...options.sendFileDetails[0]});
+      return this.sendFile({...options, ...options.sendFileDetails[0]}, previous);
     }
 
     let caption = options.caption || '';
@@ -4638,7 +4729,7 @@ export class AppMessagesManager extends AppManager {
       return deferred;
     };
 
-    const promises: Promise<InputSingleMedia>[] = results.map(async({message, send}) => {
+    const promises: Promise<InputSingleMedia>[] = results.map(async({message, send}, index) => {
       let inputMedia: InputMedia;
       try {
         inputMedia = await send() as InputMedia;
@@ -4674,6 +4765,9 @@ export class AppMessagesManager extends AppManager {
       } else if(messageMedia._ === 'messageMediaDocument') {
         const doc = this.appDocsManager.saveDoc(messageMedia.document);
         inputMedia = getDocumentMediaInput(doc);
+        if(originalInputMedia._ === 'inputMediaUploadedDocument' && originalInputMedia.video_cover) {
+          inputMedia.video_cover = originalInputMedia.video_cover;
+        }
       }
 
       // copy original flags
@@ -4691,7 +4785,7 @@ export class AppMessagesManager extends AppManager {
         _: 'inputSingleMedia',
         media: inputMedia,
         random_id: message?.random_id,
-        message: ''
+        message: options.sendFileDetails[index].fileCaption || ''
       };
 
       return inputSingleMedia;
@@ -4705,7 +4799,7 @@ export class AppMessagesManager extends AppManager {
 
       // * the album's one caption goes with its first file sent, as its message shows it, not with the file whose upload
       // * is done first
-      inputs[0].message = caption;
+      if(caption) inputs[0].message = caption;
       inputs[0].entities = sendEntities;
 
       if(options.stars) {
@@ -4741,7 +4835,14 @@ export class AppMessagesManager extends AppManager {
       return inputsPromise.then(noop);
     }
 
-    return inputsPromise.then(sendInputs);
+    return inputsPromise.then(async inputs => {
+      if(previous && inputs) {
+        await previous;
+        inputs = inputs.filter(input => this.pendingByRandomId[input.random_id]);
+        if(!inputs.length) return;
+      }
+      return sendInputs(inputs);
+    });
   }
 
   public sendContact({peerId, threadId, replyToMsgId, contactPeerId, monoforumThreadId, confirmedPaymentResult}: SendContactArgs) {

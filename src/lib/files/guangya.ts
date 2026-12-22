@@ -18,6 +18,7 @@ export type ShareOptions = {
 
 export type DriveItem = {
   fromTelegram?: boolean,
+  toTelegram?: boolean,
   control?: TransferControl,
   detail?: string,
   thumbnail?: string,
@@ -172,6 +173,7 @@ export type DriveResult = DriveProfile & {
 };
 type Invoke = (key: string, args: Args, bytes?: Uint8Array) => Promise<DriveResult>;
 const uploadHistory = new WeakMap<object, Signal<DriveItem[]>>();
+const exportDownloads = new WeakMap<object, Signal<DriveItem[]>>();
 const liveUploads = new WeakMap<object, Signal<DriveItem[]>>();
 const sessions = new WeakMap<object, string>();
 
@@ -330,6 +332,7 @@ export function driveClient(active: () => boolean) {
     if(!cache.has(session)) cache.set(session, createSignal(load()));
     return cache.get(session);
   }
+  const [linkedDownloads, setLinkedDownloads] = sharedRows(exportDownloads, () => []);
   const [linkedUploads, setLinkedUploads] = sharedRows(liveUploads, () => []);
   const [uploads, setUploads] = sharedRows(uploadHistory, loadUploadHistory);
   const persistUploadHistory = (update: DriveItem[] | ((rows: DriveItem[]) => DriveItem[])) => {
@@ -367,7 +370,7 @@ export function driveClient(active: () => boolean) {
 
   return {
     call, upload, lock, enter, leave, isUnlocked: () => !!unlocked, persistent: !!desktop && !!user,
-    uploadHistory: uploads, linkedUploads, setLinkedUploads,
+    uploadHistory: uploads, linkedUploads, setLinkedUploads, linkedDownloads, setLinkedDownloads,
     saveUploadHistory: persistUploadHistory,
     loadSettings,
     saveSettings,

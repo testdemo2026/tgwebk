@@ -6,7 +6,8 @@ export const IS_WORKER = IS_WEB_WORKER || IS_SERVICE_WORKER;
 export const getWindowClients = () => {
   return (self as any as ServiceWorkerGlobalScope)
   .clients
-  .matchAll({includeUncontrolled: false, type: 'window'});
+  .matchAll({includeUncontrolled: false, type: 'window'})
+  .then(clients => import.meta.env.VITE_DESKTOP_VERSION ? clients.filter(client => client.url !== 'tweb://app/__profile') : clients);
 };
 
 export const getLastWindowClient = () => getWindowClients().then((windowClients) => windowClients.slice(-1)[0]);

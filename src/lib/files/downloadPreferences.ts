@@ -1,4 +1,5 @@
 import {uploadDefaults, type UploadSettings} from '@appManagers/utils/upload/uploadQueue';
+import {legacyUploadOptions, sendOrder, type SendOrder} from '@lib/files/exportSettings';
 import {driveSettingsFor} from '@lib/files/driveSettings';
 import {downloadModeKey} from '@lib/files/downloadMode';
 import IDBStorage from '@lib/files/idb';
@@ -19,6 +20,9 @@ export const tuning = {
 
 export type DownloadPreferences = UploadSettings & Record<keyof typeof tuning, number> & {
   uploadMedia: boolean,
+  uploadOrder: SendOrder,
+  uploadCaption: boolean,
+  uploadPoster: boolean,
   destination?: FileSystemDirectoryHandle,
   cache?: FileSystemDirectoryHandle,
   cacheId?: string,
@@ -39,11 +43,13 @@ export function uploadSettings({fastUpload, uploadFiles, uploadThreads, uploadPo
   return {fastUpload, uploadFiles, uploadThreads, uploadPool, uploadRate, uploadRetries};
 }
 
-export const defaults: DownloadPreferences = {
-  ...uploadDefaults, uploadMedia: true,
+export const uploadOptionDefaults = {...uploadDefaults, uploadMedia: true, uploadOrder: 'completion' as SendOrder, uploadCaption: false, uploadPoster: true};
+export const downloadOptionDefaults = {
   threads: 8, tasks: 2, partSize: MIB, pool: 8, delay: 0,
   resume: true, skipSame: false, newestFirst: false, group: false, rewrite: false, prefix: true, extensions: '', exclude: false
 };
+
+export const defaults: DownloadPreferences = {...uploadOptionDefaults, ...downloadOptionDefaults};
 
 export type DownloadPaths = {destination: string, cache: string};
 
@@ -78,7 +84,8 @@ export const downloadHistory = {
 };
 
 export async function readPreferences(user: PeerId) {
-  const prefs = {...defaults, ...await storage.get<DownloadPreferences>(String(user))};
+  const prefs = {...defaults, ...legacyUploadOptions(user), ...await storage.get<DownloadPreferences>(String(user))};
+  prefs.uploadOrder = sendOrder({order: prefs.uploadOrder});
   if(desktopDownloads?.folder && prefs.destination) {
     const settings = driveSettingsFor(user);
     if(prefs.destinationPath && !settings.loadSettings().downloadDir) {

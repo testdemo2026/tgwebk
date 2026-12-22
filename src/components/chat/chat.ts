@@ -4,6 +4,7 @@ import type {HistoryStorageKey, MessageSendingParams, MessagesStorageKey, MyMess
 import type {AppImManager, ChatSetPeerOptions} from '@lib/appImManager';
 import EventListenerBase from '@helpers/eventListenerBase';
 import {logger, LogTypes} from '@lib/logger';
+import {mediaOrigin} from '@lib/files/mediaOrigin';
 import rootScope from '@lib/rootScope';
 import ChatBubbles, {FullMid, splitFullMid} from '@components/chat/bubbles';
 import ChatContextMenu from '@components/chat/contextMenu';
@@ -801,6 +802,9 @@ export default class Chat extends EventListenerBase<{
 
       this.currentTheme = theme;
       this.currentWallPaper = wallPaper;
+      if(import.meta.env.VITE_DESKTOP_VERSION && wallPaper?._ === 'wallPaper' && wallPaper.document?._ === 'document') {
+        mediaOrigin(rootScope.myId, this.peerId, apiManagerProxy.getPeer(this.peerId), ['document_' + wallPaper.document.id]);
+      }
 
       log('updating', theme, wallPaper);
       publish();

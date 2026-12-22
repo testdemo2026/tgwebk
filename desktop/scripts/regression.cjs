@@ -53,7 +53,7 @@ const cacheCheck = `async function checkCache() {
   delete env.ELECTRON_RUN_AS_NODE;
   const electron = await _electron.launch({executablePath: require('electron'), args: [desktop], env});
   try {
-    const page = await electron.firstWindow();
+    const page = await require('./app-page.cjs')(electron);
     page.on('dialog', dialog => { void dialog.dismiss().catch(() => {}); });
     // firstWindow may still point at about:blank while main.cjs starts the initial navigation.
     await page.waitForURL('tweb://app/', {waitUntil: 'domcontentloaded'});

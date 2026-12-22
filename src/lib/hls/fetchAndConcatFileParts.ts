@@ -9,6 +9,7 @@ import {getMtprotoMessagePort, serviceMessagePort} from '@lib/serviceWorker/inde
 type RequestFilePartIdentificationParams = {
   docId: string;
   dcId: number;
+  cacheSuffix?: string;
   accountNumber: ActiveAccountNumber;
 };
 
@@ -50,6 +51,7 @@ export async function fetchAndConcatFileParts(
 async function fetchFilePart(params: RequestFilePartIdentificationParams, range: StreamFetchingRange) {
   try {
     // throw '';
+    if(params.cacheSuffix === '&unavailable=1') throw Error('No account');
     const filename = getChunkFilename(params, range);
     const blob: Blob = await cacheStorage.getFile(filename, 'blob');
     const bytes = await readBlobAsUint8Array(blob);
@@ -61,13 +63,13 @@ async function fetchFilePart(params: RequestFilePartIdentificationParams, range:
       ...params,
       ...range
     }, undefined, getMtprotoMessagePort());
-    saveChunkToCache(bytes, params, range);
+    if(params.cacheSuffix !== '&unavailable=1') saveChunkToCache(bytes, params, range).catch(() => {});
     return bytes;
   }
 }
 
 function getChunkFilename(params: RequestFilePartIdentificationParams, range: StreamFetchingRange) {
-  return `${params.accountNumber}-${params.docId}?offset=${range.offset}&limit=${range.limit}`;
+  return `${params.accountNumber}-${params.docId}?offset=${range.offset}&limit=${range.limit}` + (params.cacheSuffix || '');
 }
 
 async function saveChunkToCache(bytes: Uint8Array, params: RequestFilePartIdentificationParams, range: StreamFetchingRange) {

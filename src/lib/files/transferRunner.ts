@@ -1,9 +1,11 @@
+import {importSettingsFor} from '@lib/files/exportSettings';
 import {batch} from 'solid-js';
 import {finishLinkedDownload, syncLinkedDownloads, type TransferControl} from '@lib/files/activeDownloads';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import {desktopKey, driveClient, type DriveItem} from '@lib/files/guangya';
 import {readPreferences} from '@lib/files/downloadPreferences';
+import {transferReads} from '@lib/files/transferReads';
 import {parallelism} from '@appManagers/utils/download/parallelDownload';
 import rootScope from '@lib/rootScope';
 import type {TransferFile} from '@appManagers/utils/messages/telegramTransfer';
@@ -14,7 +16,7 @@ export type TransferRow = TransferFile & {
   id: string, status: string, phase: string, offset: number, uploaded: number, error?: string
 };
 type Command = {
-  organize?: boolean, path?: DriveItem[],
+  keepCache?: boolean, organize?: boolean, path?: DriveItem[],
   stream?: boolean, downloading?: boolean, uploaded?: number,
   fast?: boolean, part?: number, destination?: string, uploads?: number, action: 'identity' | 'root' | 'prefix' | 'priority' | 'plan' | 'check' | 'add' | 'list' | 'step' | 'pause' | 'resume' | 'cancel',
   files?: TransferFile[], force?: boolean, parentId?: string, ids?: string[], id?: string, offset?: number, failed?: boolean
@@ -117,7 +119,7 @@ export function startTransfers() {
   const preferences = readPreferences(rootScope.myId);
   const tasks = new Map<string, {lane: string, promise: Promise<void>}>();
   // Keep reads that cross a scheduling boundary only while their job owns a slot.
-  const prefetched = new Map<string, Map<number, Promise<Uint8Array>>>();
+  const prefetched = new Map<string, ReturnType<typeof transferReads>>();
   const nextAt = {download: 0, upload: 0};
   let settings = client.loadSettings();
   let failure: Error;
@@ -125,21 +127,25 @@ export function startTransfers() {
   async function processJob(job: TransferRow, depth: number) {
     const prefs = await preferences;
     const part = job.part || 524288;
-    const fast = job.fast !== false;
+    const fast = job.fast === true;
     depth = fast ? Math.min(depth, parallelism(job.size, prefs.threads)) : 1;
-    const reads = (!job.prefix && prefetched.get(job.id)) || new Map<number, Promise<Uint8Array>>();
-    if(!job.prefix) prefetched.delete(job.id);
+    const {id, peerId, mid, source, size} = job;
+    let reads = prefetched.get(id);
+    if(job.phase === 'download' && !reads?.has(job.offset)) {
+      reads = transferReads(job.offset, size, part,
+        position => managers.appMessagesManager.readTelegramTransfer(peerId, mid, source, size, position, part, fast ? prefs.pool : undefined),
+        () => prefetched.get(id) === reads && !isSessionLeaving(session));
+      prefetched.set(id, reads);
+    }
     // Limit each burst so a new priority or pause can be picked up promptly.
     for(let step = 0; step < 8 && job && !isSessionLeaving(session); step++) {
-      const {id, peerId, mid, source, size, offset, phase} = job;
-      if(phase === 'download' || phase === 'upload') {
-        const limit = phase === 'download' ?
-          settings.downloadSpeedLimitEnabled && settings.downloadSpeedLimitKBps :
-          settings.uploadSpeedLimitEnabled && settings.uploadSpeedLimitKBps;
+      const {offset, phase} = job;
+      if(phase === 'upload') {
+        const limit = settings.uploadSpeedLimitEnabled && settings.uploadSpeedLimitKBps;
         if(limit) {
           const now = Date.now();
           if(now < nextAt[phase]) return;
-          const amount = phase === 'download' ? Math.min(part, size - offset) : Math.min(uploadPart, size - job.uploaded);
+          const amount = Math.min(uploadPart, size - job.uploaded);
           nextAt[phase] = now + amount / (limit * 1024) * 1000;
         }
       }
@@ -151,15 +157,7 @@ export function startTransfers() {
       let bytes: Uint8Array;
       if(phase === 'download') {
         try {
-          // Pipeline reads, but persist strictly in offset order. An abandoned
-          // prefetch never advances the cursor after pause, cancel or restart.
-          for(let i = 0; i < depth; i++) {
-            const position = offset + i * part;
-            if(position >= size || reads.has(position)) continue;
-            reads.set(position, managers.appMessagesManager.readTelegramTransfer(peerId, mid, source, size, position, part, fast ? prefs.pool : undefined).catch((): Uint8Array => undefined));
-          }
-          bytes = await reads.get(offset);
-          reads.delete(offset);
+          bytes = await reads.take(offset, depth);
           if(!bytes?.length) command.failed = true;
         } catch{
           command.failed = true;
@@ -175,13 +173,12 @@ export function startTransfers() {
           client.saveUploadHistory(rows => [{fromTelegram: true, id, name, size, status: 2, progress: 100, updated: Math.floor(Date.now() / 1000)}, ...rows]);
         });
       }
-      if(result.completed && settings.telegramNotify) {
+      if(result.completed && importSettingsFor(user).read().telegramNotify) {
         const {toast} = await import('@components/toast');
         if(!isSessionLeaving(session)) toast('已转存到光鸭云盘 · ' + result.completed);
       }
       job = result.read || result.next;
-      if(job?.phase === 'download' && (step === 7 || job.stream && job.offset % uploadPart === 0)) {
-        if(reads.has(job.offset)) prefetched.set(job.id, reads);
+      if(job?.phase === 'download' && (phase !== 'download' || job.offset <= offset || job.stream && job.offset % uploadPart === 0)) {
         return;
       }
     }
@@ -196,15 +193,19 @@ export function startTransfers() {
         if(!result.active && !tasks.size) {
           return;
         }
-        const slots = {download: Math.min(settings.maxDownloadTasks, (await preferences).tasks), upload: settings.maxUploadTasks, hash: 1};
+        const prefs = await preferences;
+        const slots = {download: prefs.tasks, upload: settings.maxUploadTasks, hash: 1};
         const downloads = result.jobs.filter(job => job.phase === 'download').length;
-        const depth = settings.downloadSpeedLimitEnabled ? 1 : Math.max(1, Math.min(8, Math.floor(16 / Math.max(1, Math.min(downloads, slots.download)))));
+        const depth = Math.max(1, Math.floor(16 / Math.max(1, Math.min(downloads, slots.download))));
         for(const row of tasks.values()) slots[row.lane as keyof typeof slots]--;
         for(const job of result.jobs) {
           const lane = job.phase === 'download' || job.phase === 'hash' ? job.phase : 'upload';
           const taskId = job.prefix ? 'put:' + job.id : job.id;
           if(tasks.has(taskId) || slots[lane] <= 0) continue;
-          if(lane === 'download' && settings.downloadSpeedLimitEnabled && Date.now() < nextAt.download) continue;
+          if(lane === 'download' && job.fast && !job.offset) {
+            if(Date.now() < nextAt.download) continue;
+            nextAt.download = Date.now() + prefs.delay * 1000;
+          }
           if(lane === 'upload' && settings.uploadSpeedLimitEnabled && Date.now() < nextAt.upload) continue;
           slots[lane]--;
           const promise = processJob(job, depth).catch(error => {failure = error;}).finally(() => tasks.delete(taskId));
@@ -215,6 +216,7 @@ export function startTransfers() {
         await Promise.race([wait(tasks.size ? 800 : 200), ...Array.from(tasks.values(), task => task.promise)]);
       }
     } finally {
+      prefetched.clear();
       await Promise.all(Array.from(tasks.values(), task => task.promise));
     }
   }

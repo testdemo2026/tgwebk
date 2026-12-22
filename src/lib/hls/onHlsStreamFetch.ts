@@ -2,7 +2,7 @@ import deferredPromise from '@helpers/cancellablePromise';
 
 import getClientAccount from '@lib/serviceWorker/clientAccounts';
 import {get500ErrorResponse} from '@lib/serviceWorker/errors';
-import {parseRange, refuseNavigation, setMediaContentType} from '@lib/serviceWorker/stream';
+import {mediaCacheSuffix, parseRange, refuseNavigation, setMediaContentType} from '@lib/serviceWorker/stream';
 
 import {fetchAndConcatFileParts} from '@lib/hls/fetchAndConcatFileParts';
 import {HlsStreamUrlParams} from '@lib/hls/onHlsQualityFileFetch';
@@ -31,7 +31,8 @@ export async function onHlsStreamFetch(event: FetchEvent, inParams: string, sear
     const [lowerBound, upperBound] = range;
     const {ranges, alignedLowerBound} = splitRangeForGettingFileParts(lowerBound, upperBound);
 
-    const filePart = await fetchAndConcatFileParts({docId, dcId, accountNumber}, ranges);
+    const cacheSuffix = await mediaCacheSuffix(docId, accountNumber);
+    const filePart = await fetchAndConcatFileParts({docId, dcId, accountNumber, cacheSuffix}, ranges);
 
     const headers: Record<string, string> = {
       'Accept-Ranges': 'bytes',

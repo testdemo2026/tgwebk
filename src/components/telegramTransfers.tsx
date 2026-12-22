@@ -3,7 +3,8 @@ import {render} from 'solid-js/web';
 import type {MyMessage} from '@appManagers/appMessagesManager';
 import {telegramTransfer, TransferFile} from '@appManagers/utils/messages/telegramTransfer';
 import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
-import {driveClient, DriveItem, DriveResult, DriveSettings} from '@lib/files/guangya';
+import {importSettingsFor, type ImportOptions} from '@lib/files/exportSettings';
+import {driveClient, DriveItem, DriveResult} from '@lib/files/guangya';
 import {transferCommands} from '@lib/files/transferRunner';
 import {offerParallelDownload} from '@lib/files/downloadMode';
 import {readPreferences} from '@lib/files/downloadPreferences';
@@ -18,6 +19,7 @@ import {IconTsx} from '@components/iconTsx';
 import styles from '@components/telegramTransfers.module.scss';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
+export {restoreExports} from '@lib/files/telegramExportRunner';
 export {restoreTransfers} from '@lib/files/transferRunner';
 
 const reasons: Record<string, string> = {
@@ -58,7 +60,7 @@ export function transferCategory(file: TransferFile) {
   return categories[fileKind(file.name, file.mime)];
 }
 
-async function organize(files: TransferFile[], settings: DriveSettings) {
+async function organize(files: TransferFile[], settings: ImportOptions) {
   const titles = new Map<PeerId, string>();
   if(settings.telegramByChat) {
     await Promise.all([...new Set(files.map(file => file.peerId))].map(async peerId => {
@@ -85,11 +87,11 @@ function transferError(code: string) {
   return '转存失败，请重试 · ' + code;
 }
 
-async function enqueue(call: ReturnType<typeof transferCommands>, files: TransferFile[], settings: DriveSettings, path?: DriveItem[]) {
+async function enqueue(call: ReturnType<typeof transferCommands>, files: TransferFile[], settings: ImportOptions, path?: DriveItem[]) {
   const user = rootScope.myId;
   const fast = offerParallelDownload(user);
   const [prefs, items] = await Promise.all([fast ? readPreferences(user) : undefined, organize(files, settings)]);
-  return call({action: 'add', organize: true, path, stream: settings.telegramStream, fast, part: prefs?.partSize,
+  return call({action: 'add', organize: true, path, stream: settings.telegramStream, keepCache: settings.telegramKeepCache, fast, part: prefs?.partSize,
     files: items, force: !settings.telegramDedup});
 }
 
@@ -97,7 +99,7 @@ export function openTransfers(messages: MyMessage[], doc = document) {
   const files = messages.map(message => telegramTransfer(message)?.file).filter(file => file?.size);
   const managers = bindManagersToSession(rootScope.managers);
   const session = getAccountSession();
-  const settings = driveClient(() => !isSessionLeaving(session)).loadSettings();
+  const settings = importSettingsFor(rootScope.myId).read();
   if(!files.length) return toast('所选消息没有可转存的文件');
   if(!settings.telegramConfirm) {
     const call = transferCommands();
@@ -137,7 +139,7 @@ export function openTransfers(messages: MyMessage[], doc = document) {
   dialog.showModal();
 }
 
-export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: TransferFile[], excluded?: number, picker?: {key: string, save: (path: DriveItem[]) => void}}) {
+function TransferPanel(props: {dialog: HTMLDialogElement, files: TransferFile[], excluded: number}) {
   let container: HTMLDivElement;
   const session = getAccountSession();
   const client = driveClient(() => !isSessionLeaving(session));
@@ -145,7 +147,7 @@ export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: Transf
   const [notice, setNotice] = createSignal('');
   const [error, setError] = createSignal('');
   const [busy, setBusy] = createSignal(false);
-  const settings = client.loadSettings();
+  const settings = importSettingsFor(rootScope.myId).read();
   const [stream, setStream] = createSignal(settings.telegramStream);
   const [force, setForce] = createSignal(!settings.telegramDedup);
   const [checks, setChecks] = createSignal<string[]>();
@@ -183,14 +185,12 @@ export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: Transf
     }
   }
   async function check() {
-    if(props.picker) return;
     const result = await call({action: 'check', files: props.files, force: force(), parentId: parentId()});
     setChecks(result.reasons || props.files.map(() => ''));
   }
   async function init() {
     const saved = await transferDestination(call);
-    if(props.picker && saved.key !== props.picker.key) throw new Error('AccountChanged');
-    const initial = saved.path || (props.picker ? [] : (await call({action: 'root'})).path || []);
+    const initial = saved.path || (await call({action: 'root'})).path || [];
     try {
       await browse(initial);
     } catch(reason) {
@@ -212,12 +212,6 @@ export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: Transf
     props.dialog?.close();
     toast('已加入 ' + (props.files.length - result.skipped) + ' 项，跳过 ' + result.skipped + ' 项。可在传输中心查看。');
   }
-  async function saveFolder() {
-    await call({action: 'identity'});
-    const folders = path().map(({id, name}) => ({id, name}));
-    localStorage.setItem(props.picker.key, JSON.stringify(folders));
-    props.picker.save(folders);
-  }
   async function mkdir() {
     const name = folderName().trim();
     if(!name || /[\\/]/.test(name)) throw new Error('请输入有效的文件夹名称');
@@ -228,37 +222,35 @@ export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: Transf
     else await browse(path());
   }
   return <div ref={container} class={styles.panel}>
-    <Show when={!props.picker}><header>
+    <header>
       <strong>保存到光鸭云盘</strong>
-      <Show when={props.dialog}><button aria-label="关闭" onClick={() => props.dialog.close()}><IconTsx icon="close" /></button></Show>
-    </header></Show>
+      <button aria-label="关闭" onClick={() => props.dialog.close()}><IconTsx icon="close" /></button>
+    </header>
     <Show when={error()}><p role="alert">{error()} <button onClick={() => perform(init)}>重试</button></p></Show>
     <Show when={notice()}><p role="status">{notice()}</p></Show>
     <fieldset disabled={busy()}>
-      <Show when={!props.picker}>
-        <details class={styles.summary}>
-          <summary>待转存 {ready().length} 项 · {formatBytes(ready().reduce((n, item) => n + item.size, 0))}
-            <Show when={checks() && skipped()}> · 跳过 {skipped()} 项　</Show>
-            <Show when={props.excluded}> · 不支持 {props.excluded} 项　</Show><span>查看明细</span></summary>
-          <For each={props.files}>{(file, i) =>
-            <TransferLine name={file.name} size={file.size} state={reasons[checks()?.[i()]] || '待转存'} />
-          }</For>
-        </details>
-        <div class={styles.tools}>
-          <strong>转存方式</strong>
-          <button aria-pressed={!stream()} onClick={() => setStream(false)}>下载后上传</button>
-          <button aria-pressed={stream()} onClick={() => setStream(true)}>边下边传</button>
-        </div>
-        <small>{stream() ? '超过 5 MiB 的文件分片上传，跳过秒传，仍需完整临时空间。较小文件按原方式转存。' :
-          '下载完成后校验内容，优先尝试秒传。'}</small>
-        <label><input type="checkbox" checked={!force()} onChange={e => {
-          setForce(!e.currentTarget.checked);
-          setChecks(undefined);
-          void perform(check);
-        }} />跳过已转存文件</label>
-        <Show when={force()}><small>本次允许再次保存，排队中和本次选择内的重复项仍会跳过。</small></Show>
-        <small>本次目录下将按{[settings.telegramByChat && '聊天名称', settings.telegramByType && '文件类型'].filter(Boolean).join(' / ') || '原目录'}保存，不更改默认位置。</small>
-      </Show>
+      <details class={styles.summary}>
+        <summary>待转存 {ready().length} 项 · {formatBytes(ready().reduce((n, item) => n + item.size, 0))}
+          <Show when={checks() && skipped()}> · 跳过 {skipped()} 项　</Show>
+          <Show when={props.excluded}> · 不支持 {props.excluded} 项　</Show><span>查看明细</span></summary>
+        <For each={props.files}>{(file, i) =>
+          <TransferLine name={file.name} size={file.size} state={reasons[checks()?.[i()]] || '待转存'} />
+        }</For>
+      </details>
+      <div class={styles.tools}>
+        <strong>转存方式</strong>
+        <button aria-pressed={!stream()} onClick={() => setStream(false)}>下载后上传</button>
+        <button aria-pressed={stream()} onClick={() => setStream(true)}>边下边传</button>
+      </div>
+      <small>{stream() ? '超过 5 MiB 的文件分片上传，跳过秒传，仍需完整临时空间。较小文件按原方式转存。' :
+        '下载完成后校验内容，优先尝试秒传。'}</small>
+      <label><input type="checkbox" checked={!force()} onChange={e => {
+        setForce(!e.currentTarget.checked);
+        setChecks(undefined);
+        void perform(check);
+      }} />跳过已转存文件</label>
+      <Show when={force()}><small>本次允许再次保存，排队中和本次选择内的重复项仍会跳过。</small></Show>
+      <small>本次目录下将按{[settings.telegramByChat && '聊天名称', settings.telegramByType && '文件类型'].filter(Boolean).join(' / ') || '原目录'}保存，不更改默认位置。</small>
       <div class={styles.tools}><strong>保存位置</strong>
         <button onClick={() => setCreating(!creating())}>＋ 新建文件夹</button>
       </div>
@@ -273,9 +265,7 @@ export function TransferPanel(props: {dialog?: HTMLDialogElement, files?: Transf
         <button disabled={!more()} onClick={() => perform(() => browse(path(), page() + 1))}>下一页</button>
       </div></Show>
       <footer>
-        <Show when={!props.picker} fallback={<button class={styles.primary} disabled={!!error()} onClick={() => perform(saveFolder)}>使用此目录</button>}>
-          <button class={styles.primary} disabled={!!error() || !ready().length} onClick={() => perform(submit)}>开始转存 ({ready().length})</button>
-        </Show>
+        <button class={styles.primary} disabled={!!error() || !ready().length} onClick={() => perform(submit)}>开始转存 ({ready().length})</button>
       </footer>
     </fieldset>
   </div>;

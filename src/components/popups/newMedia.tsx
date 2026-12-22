@@ -62,6 +62,8 @@ import InputFieldMessage from '@components/inputFieldMessage';
 import IMAGE_MIME_TYPES_SUPPORTED from '@environment/imageMimeTypesSupport';
 import VIDEO_MIME_TYPES_SUPPORTED from '@environment/videoMimeTypesSupport';
 import {IS_MOV_SUPPORTED} from '@environment/videoSupport';
+import {orderFiles} from '@lib/files/exportSettings';
+import {readPreferences, uploadOptionDefaults} from '@lib/files/downloadPreferences';
 import rootScope from '@lib/rootScope';
 import shake from '@helpers/dom/shake';
 import AUDIO_MIME_TYPES_SUPPORTED from '@environment/audioMimeTypeSupport';
@@ -342,6 +344,12 @@ export default function showNewMediaPopup(
 
   let starsState: ReturnType<typeof createStarsState>;
 
+  let uploadOptions = uploadOptionDefaults;
+  function sortUploads() {
+    const sorted = orderFiles(files, uploadOptions.uploadOrder, file => file.name);
+    if(sorted !== files) sorted.forEach((file, index) => files[index] = file);
+  }
+
   async function construct() {
     willAttach = {
       type: willAttachType,
@@ -349,7 +357,13 @@ export default function showNewMediaPopup(
       group: true
     };
 
+    const preferences = !richMessageInsert && !gifDocument && !ephemeralComposer && !chat.input.editMessage &&
+      readPreferences(rootScope.myId).catch(() => uploadOptionDefaults);
     const captionMaxLength = await context.managers.apiManager.getLimit('caption');
+    if(preferences) {
+      uploadOptions = await preferences;
+      sortUploads();
+    }
     captionLengthMax = captionMaxLength;
 
     const canSend = await canSendNewMedia({
@@ -1217,6 +1231,9 @@ export default function showNewMediaPopup(
     }
     sendingParams.confirmedPaymentResult = preparedPaymentResult;
 
+    const ordered = uploadOptions.uploadOrder !== 'completion' && !isEphemeral && !preparedPaymentResult?.canUndo;
+    const groups: Parameters<typeof context.managers.appMessagesManager.sendGrouped>[0][] = [];
+    const autoCaption = uploadOptions.uploadCaption && !caption && !isEphemeral && !isEditing() && !willSendPaidMedia(batch);
     let effect = effectAccessor?.();
     iterate((sendFileParams) => {
       if(caption && sendFileParams.length !== length) {
@@ -1234,8 +1251,15 @@ export default function showNewMediaPopup(
       const isPaidMedia = willSendPaidMedia(batch);
 
       const d: SendFileDetails[] = sendFileParams.map((params) => {
+        const detail = prepareFileForSending(params, chosen.get(params));
+        const name = 'name' in params.file && params.file.name;
+        if(detail.thumb && isMedia && !notPhotoFiles.has(params.file) && !detail.isAnimated &&
+          detail.file.type?.startsWith('video/') && !detail.thumb.isCover && !isEditing() && !isEphemeral) {
+          detail.thumb = {...detail.thumb, isCover: uploadOptions.uploadPoster};
+        }
         return {
-          ...prepareFileForSending(params, chosen.get(params)),
+          ...detail,
+          fileCaption: autoCaption && name ? name.slice(0, captionLengthMax) : undefined,
           ...(isPaidMedia ? {spoiler: undefined} : {}),
           // * a file of its own among the media
           ...(notPhotoFiles.has(params.file) ? {isMedia: false} : {})
@@ -1252,15 +1276,9 @@ export default function showNewMediaPopup(
       }
 
       if(!chat.input.editMessage) {
-        context.managers.appMessagesManager.sendGrouped({
-          ...sendingParams,
-          caption,
-          entities,
-          effect,
-          isMedia,
-          // clearDraft: true,
-          ...w
-        });
+        const group = {...sendingParams, caption, entities, effect, isMedia, ...w};
+        if(ordered) groups.push(group);
+        else context.managers.appMessagesManager.sendGrouped(group);
       } else {
         context.managers.appMessagesManager.editMessageMedia({
           message: chat.input.editMessage,
@@ -1279,6 +1297,9 @@ export default function showNewMediaPopup(
 
       caption = entities = effect = undefined;
     }, batch);
+
+    if(groups.length === 1) context.managers.appMessagesManager.sendGrouped(groups[0]);
+    else if(groups.length) context.managers.appMessagesManager.sendOrderedGroups(groups);
 
     if(isEphemeral && !isEditing()) {
       input.onMessageSent(true, true, true);
@@ -2337,6 +2358,7 @@ export default function showNewMediaPopup(
 
     if(toPush.length) {
       files.push(...toPush);
+      sortUploads();
 
       if(willAttach.stars) {
         if(hasUnpayableMedia()) {

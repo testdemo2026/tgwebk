@@ -55,6 +55,7 @@ export type DownloadOptions = {
   size?: number,
   fileName?: string,
   mimeType?: MTMimeType,
+  cacheCategory?: string,
   limitPart?: number,
   queueId?: number,
   onlyCache?: boolean,
@@ -156,7 +157,7 @@ function isAlreadyCompressed(mimeType: string): boolean {
 }
 
 export class ApiFileManager extends AppManager {
-  private cacheStorage = new CacheStorageController('cachedFiles');
+  private cacheStorage = new CacheStorageController('cachedFiles', () => this.rootScope.myId);
   private downloadStorage = new DownloadStorage();
 
   private downloadPromises: {
@@ -905,7 +906,7 @@ export class ApiFileManager extends AppManager {
     };
 
     if(cacheStorage && !parallel?.externalCache && (!downloadStorage || possibleSize <= MAX_FILE_SAVE_SIZE)) {
-      cachePrepared = cacheStorage.prepareWriting(cacheFileName, possibleSize, options.mimeType)
+      cachePrepared = cacheStorage.prepareWriting(cacheFileName, possibleSize, options.mimeType, options.wallPaper ? 'Wallpapers' : options.cacheCategory);
       attach(cachePrepared, cacheFileName);
     }
 
@@ -945,7 +946,12 @@ export class ApiFileManager extends AppManager {
       getFile = downloadStorage.getFile.bind(downloadStorage);
     }
 
+    let originalCacheBlob: Blob;
     getFile(cacheFileName).then(async(blob: Blob) => {
+      if(import.meta.env.VITE_DESKTOP_VERSION && process && blob.type === originalMimeType) {
+        const converted = await process(await readBlobAsUint8Array(blob), cacheFileName);
+        blob = new Blob([converted as Uint8Array<ArrayBuffer>], {type: options.mimeType});
+      }
       checkCancel();
 
       // * kept before a file someone sent stopped being handed out as an SVG
@@ -1119,6 +1125,9 @@ export class ApiFileManager extends AppManager {
             .filter(({writer}) => writer?.getParts && writer.replaceParts)
             .map(async({writer}) => {
               const bytes = writer.getParts();
+              if(import.meta.env.VITE_DESKTOP_VERSION && writer === cachePrepared?.writer && bytes.length <= MAX_FILE_SAVE_SIZE) {
+                originalCacheBlob = new Blob([bytes as Uint8Array<ArrayBuffer>], {type: originalMimeType});
+              }
               const processedResult = await process(bytes, cacheFileName);
               writer.replaceParts(processedResult);
             });
@@ -1142,7 +1151,11 @@ export class ApiFileManager extends AppManager {
 
               // * what is kept is what the file was turned into, which can be many times the bytes downloaded
               const size = (process && writer.getParts?.().byteLength) || done;
-              const result = writer.finalize(size <= MAX_FILE_SAVE_SIZE);
+              const raw = import.meta.env.VITE_DESKTOP_VERSION && item === cachePrepared && originalCacheBlob;
+              if(raw && size <= MAX_FILE_SAVE_SIZE) {
+                this.getFileStorage().saveFile(cacheFileName, raw, options.wallPaper ? 'Wallpapers' : options.cacheCategory).catch(noop);
+              }
+              const result = writer.finalize(!raw && size <= MAX_FILE_SAVE_SIZE);
               deferred.resolve(result);
             });
           }
@@ -1255,14 +1268,80 @@ export class ApiFileManager extends AppManager {
     this.uploads.control(id, action);
   }
 
+  private driveUploads = new Map<string, {
+    feed: (offset: number, bytes: Uint8Array) => Promise<InputFile>,
+    stop: () => void
+  }>();
+
+  public driveUploadLimit() {
+    return this.maxUploadParts * MAX_UPLOAD_FILE_PART_SIZE;
+  }
+
+  public cancelDriveUpload(id: string) {
+    this.driveUploads?.get(id)?.stop();
+  }
+
+  // The renderer feeds one bounded, part-aligned block at a time. Retain
+  // its bytes for queue retries until every part in the block is accepted.
+  public feedDriveUpload(id: string, size: number, type: string, offset: number, bytes: Uint8Array) {
+    this.driveUploads ??= new Map();
+    if(!offset) {
+      this.cancelDriveUpload(id);
+      let start = 0, available = 0, accepted = 0;
+      let data: Uint8Array;
+      let pending: ReturnType<typeof deferredPromise<InputFile>>;
+      const upload = this.uploadParts({fileName: 'drive-' + id, size, type,
+        ready: (end) => end <= available,
+        read: async(from, end) => data.slice(from - start, end - start).buffer as ArrayBuffer,
+        ack: (length) => {
+          accepted += length;
+          if(accepted === available && available < size) {
+            data = undefined;
+            pending.resolve(undefined);
+          }
+        }
+      });
+      const entry = {
+        stop: () => upload.cancel(),
+        feed: (from: number, block: Uint8Array) => {
+          if(from !== available || data || !block.length || from + block.length > size ||
+            from + block.length < size && block.length % MAX_UPLOAD_FILE_PART_SIZE) throw makeError('UPLOAD_PART_FAILED');
+          start = from;
+          data = block;
+          available += block.length;
+          pending = deferredPromise<InputFile>();
+          this.uploads.wake();
+          return pending;
+        }
+      };
+      this.driveUploads.set(id, entry);
+      upload.then(result => pending?.resolve(result), error => pending?.reject(error)).finally(() => {
+        if(this.driveUploads.get(id) === entry) this.driveUploads.delete(id);
+      }).catch(noop);
+    }
+    const entry = this.driveUploads.get(id);
+    if(!entry) throw makeError('UPLOAD_CANCELED');
+    return entry.feed(offset, bytes);
+  }
+
   public upload({file, fileName, source}: {
     file: Blob | File,
     fileName?: string,
     source?: {peerId: PeerId, mid: number, name: string}
   }) {
-    fileName ||= getFileNameForUpload(file);
+    return this.uploadParts({fileName: fileName || getFileNameForUpload(file), size: file.size, type: file.type, source,
+      read: (start, end) => readBlobAsArrayBuffer(file.slice(start, end))});
+  }
 
-    const fileSize = file.size;
+  private uploadParts({fileName, size: fileSize, type, source, read, ready, ack}: {
+    fileName: string,
+    size: number,
+    type: string,
+    source?: {peerId: PeerId, mid: number, name: string},
+    read: (start: number, end: number) => Promise<ArrayBuffer>,
+    ready?: (end: number) => boolean,
+    ack?: (length: number) => void
+  }) {
     const isBigFile = fileSize >= 10485760;
     const {fastUpload, uploadPool} = this.uploads.settings;
     const partSize = fastUpload && fileSize >= 1024 * 1024 ? MAX_UPLOAD_FILE_PART_SIZE : this.getLimitPart(fileSize, true);
@@ -1318,9 +1397,10 @@ export class ApiFileManager extends AppManager {
 
     this.uploads.add({
       id: jobId, size: fileSize, parts: totalParts, partSize, state,
+      ready: ready && ((part) => ready(Math.min(fileSize, (part + 1) * partSize))),
       run: async(part) => {
         const offset = part * partSize;
-        const buffer = await readBlobAsArrayBuffer(file.slice(offset, offset + partSize));
+        const buffer = await read(offset, Math.min(fileSize, offset + partSize));
         if(deferred.isRejected) return;
         const accepted = await this.apiManager.invokeApi(method, {
           file_id: fileId,
@@ -1330,10 +1410,11 @@ export class ApiFileManager extends AppManager {
         } as any, {
           fileUpload: true,
           uploadPool: fastUpload ? uploadPool : undefined,
-          gzipCompress: isAlreadyCompressed(file.type) ? undefined : true
+          gzipCompress: isAlreadyCompressed(type) ? undefined : true
         });
         if(deferred.isRejected) return;
         if(!accepted) throw makeError('UPLOAD_PART_FAILED');
+        ack?.(Math.min(partSize, fileSize - offset));
         done += Math.min(partSize, fileSize - offset);
         deferred.notify({done, offset, total: fileSize, fileName});
       },

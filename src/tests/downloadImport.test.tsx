@@ -37,7 +37,7 @@ function open(text: string, getChatImportPage = vi.fn(), both = false) {
   if(text === undefined) return parent;
   const input = parent.querySelector<HTMLInputElement>('input[type=file]');
   const pick = vi.spyOn(input, 'click');
-  parent.querySelector<HTMLElement>('.row').click();
+  parent.querySelector<HTMLButtonElement>('button[data-download-drop]').click();
   expect(pick).toHaveBeenCalledOnce();
   Object.defineProperty(input, 'files', {value: [{name: 'export.json', text: async() => text}]});
   input.dispatchEvent(new Event('change', {bubbles: true}));
@@ -95,6 +95,13 @@ describe('JSON download import', () => {
     })));
     const parent = open(undefined, page);
     const target = parent.querySelector('[data-download-drop]');
+    const over = new Event('dragover', {bubbles: true, cancelable: true});
+    Object.defineProperty(over, 'dataTransfer', {value: {}});
+    target.dispatchEvent(over);
+    expect(over.defaultPrevented).toBe(true);
+    expect(target.getAttribute('data-dragging')).toBe('true');
+    target.dispatchEvent(new Event('dragleave'));
+    expect(target.getAttribute('data-dragging')).toBe('false');
     const text = vi.fn(async() => JSON.stringify({id: 44, messages}));
     function drop(...names: string[]) {
       const event = new Event('drop', {bubbles: true, cancelable: true});

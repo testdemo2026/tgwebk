@@ -1,3 +1,4 @@
+import type {AppManagers} from '@lib/managers';
 import {afterEach, beforeAll, expect, it, vi} from 'vitest';
 import type {ExternalMedia} from '@components/mediaViewer/base';
 import {render} from 'solid-js/web';
@@ -248,6 +249,12 @@ it('unlocks a vault, hides sharing and deletion and locks it before returning to
   const {container, dispose, click} = drivePanel(bridge);
   try {
     await click('Drive.Vault');
+    expect(container.querySelector('[role=dialog]')).toBeNull();
+    expect(container.querySelector('[aria-current=page]')?.textContent).toBe('Drive.Vault');
+    expect(container.textContent).toContain('Drive.VaultWelcome');
+    await click('Drive.FileTitle');
+    expect(container.textContent).not.toContain('Drive.VaultWelcome');
+    await click('Drive.Vault');
     const field = container.querySelector<HTMLInputElement>('input[type=password]:not([aria-hidden=true])');
     field.value = 'example';
     await click('Drive.Unlock');
@@ -258,6 +265,13 @@ it('unlocks a vault, hides sharing and deletion and locks it before returning to
     expect(container.textContent).not.toContain('Drive.Remove');
     (container.querySelector('[role=dialog]').parentElement as HTMLElement).click();
     await click('Drive.Lock');
+    expect(container.textContent).toContain('Drive.VaultWelcome');
+    expect(container.textContent).not.toContain('private.bin');
+    expect(container.querySelector<HTMLInputElement>('input[type=password]:not([aria-hidden=true])')?.value).toBe('');
+    expect(bridge.mock.calls.map(([, args]) => args.op)).toEqual([
+      'status', 'files', 'profile', 'unlock', 'vault', 'lock'
+    ]);
+    await click('Drive.FileTitle');
     await vi.waitFor(() => expect(bridge.mock.calls.map(([, args]) => args.op)).toEqual([
       'status', 'files', 'profile', 'unlock', 'vault', 'lock', 'files'
     ]));
@@ -955,7 +969,39 @@ it('keeps row checkboxes present and selectable when navigating from tasks to se
   }
 });
 
-it('keeps only the destination, deduplication and filing rules in the drive Telegram tab', async() => {
+it('dismisses the drive context menu and starts a transfer without a configuration dialog', async() => {
+  const {default: rootScope} = await import('@lib/rootScope');
+  const previous = rootScope.myId;
+  rootScope.myId = 9235;
+  const exporter = await import('@components/driveToTelegram');
+  const start = vi.spyOn(exporter, 'default').mockResolvedValueOnce('queued in Movies');
+  const item = {id: 'video', name: 'episode.mp4'};
+  const bridge = vi.fn(async(_key, args) => {
+    if(args.op === 'status') return {signedIn: true};
+    return {items: args.op === 'files' ? [item] : []};
+  });
+  const {container, dispose} = drivePanel(bridge);
+  try {
+    await vi.waitFor(() => expect(container.querySelector('[data-entry]')).toBeTruthy());
+    container.querySelector('[data-entry]').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}));
+    const button = await vi.waitFor(() => {
+      const option = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="dialog"] button:enabled'))
+      .find(row => row.textContent.includes('Drive.ExportTelegram'));
+      expect(option).toBeTruthy();
+      return option;
+    });
+    button.click();
+    await vi.waitFor(() => expect(container.textContent).toContain('queued in Movies'));
+    expect(start).toHaveBeenCalledWith(document, [item], expect.any(Function));
+    expect(container.querySelector('[role="dialog"], dialog')).toBeNull();
+  } finally {
+    start.mockRestore();
+    dispose();
+    rootScope.myId = previous;
+  }
+});
+
+it('picks the Telegram download folder in a drive modal and saves only on confirmation', async() => {
   const {default: rootScope} = await import('@lib/rootScope');
   const previous = rootScope.myId;
   rootScope.myId = 9236;
@@ -963,6 +1009,7 @@ it('keeps only the destination, deduplication and filing rules in the drive Tele
     if(args.op === 'status') return {signedIn: true};
     if(args.op === 'profile') return {name: 'test-account'};
     if(args.op === 'files') return {items: args.parentId ? [] : [{id: 'dir', name: 'Films', folder: true}]};
+    if(args.op === 'mkdir') return {folderId: 'new-dir'};
     if(args.op === 'telegramTransfer') return {owner: 'test-drive'};
     return {};
   });
@@ -973,17 +1020,32 @@ it('keeps only the destination, deduplication and filing rules in the drive Tele
     await click('Drive.AccountSettings');
     await click('Drive.TelegramSettings');
     await vi.waitFor(() => expect(container.textContent).toContain('我的云盘 / Telegram'));
-    const toggles = container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
-    expect(Array.from(toggles, input => input.checked)).toEqual([true, true, true]);
-    expect(container.querySelector('[aria-label="Drive.TelegramMode"]')).toBeNull();
-    expect(container.textContent).not.toMatch(/Drive\.Telegram(Confirm|Notify|Hint)/);
-    toggles[1].click();
-    expect(JSON.parse(localStorage.getItem('guangya.settings.9236')).telegramByChat).toBe(false);
-    container.querySelector<HTMLButtonElement>('[role="tabpanel"] button:not([aria-haspopup])').click();
+    expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+    expect(container.textContent).not.toContain('Drive.AskTarget');
+    expect(container.textContent).not.toContain('Drive.ToTelegram');
+    const open = () => container.querySelector<HTMLButtonElement>('[role="tabpanel"] button').click();
+    open();
+    await vi.waitFor(() => expect(container.querySelector('[role="dialog"]')?.textContent).toContain('Films'));
+    expect(container.querySelector('[role="tabpanel"]').textContent).not.toContain('Films');
+    expect(container.querySelector('[role="dialog"]').textContent).toContain('Drive.New');
     await click('Films');
-    await vi.waitFor(() => expect(container.querySelector('fieldset:disabled')).toBeNull());
-    await click('使用此目录');
+    await click('Cancel');
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    expect(localStorage.getItem('guangya.destination.test-drive.9236')).toBeNull();
+    open();
+    await click('Films');
+    await click('Drive.Here');
+    await vi.waitFor(() => expect(container.querySelector('[role="dialog"]')).toBeNull());
     await vi.waitFor(() => expect(container.textContent).toContain('我的云盘 / Films'));
+    open();
+    await click('Drive.New');
+    const input = container.querySelector<HTMLInputElement>('[role="dialog"] input');
+    input.value = 'Clips';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    await click('Drive.Confirm');
+    await vi.waitFor(() => expect(container.querySelector('[role="dialog"]').textContent).toContain('Clips'));
+    expect(bridge.mock.calls.some(([, args]) => args.op === 'mkdir' && args.parentId === 'dir' && args.name === 'Clips')).toBe(true);
+    await click('Cancel');
     expect(JSON.parse(localStorage.getItem('guangya.destination.test-drive.9236'))).toEqual([{id: 'dir', name: 'Films'}]);
     expect(bridge.mock.calls.some(([, args]) => args.action === 'add')).toBe(false);
   } finally {
@@ -1083,50 +1145,6 @@ it('renders user avatar, simplified account dropdown with VIP/capacity/settings/
   } finally {
     localStorage.removeItem('guangya.settings.web');
     dispose();
-  }
-});
-
-it('edits existing transfer preferences in Cloud Storage without signing in or overwriting drive settings', async() => {
-  const {default: CloudDrives} = await import('@components/sidebarLeft/tabs/cloudDrives');
-  const {SuperTabProvider} = await import('@components/solidJsTabs/superTabProvider');
-  const {default: rootScope} = await import('@lib/rootScope');
-  const {driveClient} = await import('@lib/files/guangya');
-  const previous = rootScope.myId;
-  rootScope.myId = 9237;
-  const key = 'guangya.settings.9237';
-  const original = {telegramStream: true, telegramConfirm: true, telegramNotify: false, telegramDedup: false, proxyMode: 'system'};
-  localStorage.setItem(key, JSON.stringify(original));
-  const client = driveClient(() => true);
-  const container = document.body.appendChild(document.createElement('div'));
-  const dispose = render(() => <Provider><SuperTabProvider self={undefined}><CloudDrives /></SuperTabProvider></Provider>, container);
-  try {
-    expect(container.textContent).toContain('Drive.TransferPreferences');
-    expect(container.textContent).not.toContain('Drive.TelegramDedup');
-    const mode = container.querySelector<HTMLButtonElement>('[aria-label="Drive.TelegramMode"]');
-    expect(mode.textContent).toContain('Drive.TelegramStream');
-    const switches = container.querySelectorAll<HTMLInputElement>('input[type=checkbox]');
-    expect(Array.from(switches, input => input.checked)).toEqual([true, false]);
-    expect(JSON.parse(localStorage.getItem(key))).toEqual(original);
-    client.saveSettings({telegramByType: false});
-    mode.click();
-    const options = Array.from(container.querySelectorAll<HTMLButtonElement>('[role=option]'));
-    options.find(option => option.textContent.includes('Drive.TelegramNormal')).click();
-    switches[0].click();
-    switches[1].click();
-    expect(mode.textContent).toContain('Drive.TelegramNormal');
-    expect(client.loadSettings()).toMatchObject({
-      telegramStream: false, telegramConfirm: false, telegramNotify: true,
-      telegramDedup: false, telegramByType: false, proxyMode: 'system'
-    });
-    expect(container.querySelector<HTMLButtonElement>('button.btn-primary').disabled).toBe(true);
-    rootScope.myId = 9238;
-    expect(driveClient(() => true).loadSettings()).toMatchObject({
-      telegramDedup: true, telegramByType: true, telegramStream: false, telegramConfirm: false, telegramNotify: true
-    });
-  } finally {
-    dispose();
-    rootScope.myId = previous;
-    localStorage.removeItem(key);
   }
 });
 
@@ -1327,6 +1345,57 @@ it('counts active downloads outside the transfer view and opens their progress f
     expect(container.querySelector<HTMLProgressElement>('progress[aria-label="running.zip"]').value).toBe(1024);
   } finally {
     dispose();
+    rootScope.myId = previous;
+  }
+});
+
+it('shows both stages of a drive export in the existing lists and shares pause controls', async() => {
+  const {default: rootScope} = await import('@lib/rootScope');
+  const {DownloadList} = await import('@components/sidebarLeft/tabs/downloadCenter');
+  const {exportRunner, resetExports} = await import('@lib/files/telegramExportRunner');
+  const previous = rootScope.myId;
+  const managers = rootScope.managers;
+  rootScope.myId = 8457;
+  Object.defineProperty(rootScope, 'managers', {configurable: true, value: {}});
+  const job = {
+    id: 'export', file: {name: 'outgoing.mp4', size: 100}, target: {title: 'Target'},
+    state: 'running', offset: 65, uploaded: 30
+  };
+  const bridge = vi.fn(async(_key: string, args: {op: string, action?: string, id?: string}) => {
+    if(args.op === 'status') return {signedIn: true};
+    if(args.op !== 'telegramTransfer') return {items: []};
+    if(args.action === 'pause' && args.id === job.id) job.state = 'paused';
+    return {owner: 'drive', jobs: [{...job}]};
+  });
+  const {container, dispose, click} = drivePanel(bridge);
+  const parent = document.body.appendChild(document.createElement('div'));
+  const close = render(() => <Provider><DownloadList managers={{} as AppManagers} close={vi.fn()} /></Provider>, parent);
+  try {
+    await exportRunner().list();
+    const rail = () => container.querySelector<HTMLButtonElement>('button[aria-label="Drive.Transfers"]');
+    await vi.waitFor(() => expect(rail()?.textContent).toContain('1'));
+    rail().click();
+    await vi.waitFor(() => expect(container.textContent).toContain(job.file.name));
+    expect(container.textContent).not.toContain('Drive.ExportQueue');
+    expect(container.querySelector('bdi[title^="outgoing.mp4"]').nextElementSibling.textContent).toBe('光鸭->tg');
+    expect(container.querySelector<HTMLProgressElement>('progress[aria-label="outgoing.mp4"]').value).toBe(65);
+    expect(parent.querySelector('article small').textContent).toContain('光鸭->tg Transfers.Upload');
+    expect(parent.querySelector('article small').textContent).toContain('30%');
+    const pause = () => container.querySelector<HTMLButtonElement>('button[aria-label="Pause"]:enabled');
+    await vi.waitFor(() => expect(pause()).toBeTruthy());
+    pause().click();
+    await vi.waitFor(() => expect(parent.querySelector('button[aria-label="Downloads.Continue"]')).toBeTruthy());
+    expect(container.textContent).toContain('已暂停');
+    job.state = 'running';
+    await exportRunner().list();
+    await click('Drive.PauseAll');
+    await vi.waitFor(() => expect(job.state).toBe('paused'));
+    expect(bridge.mock.calls.some(([, args]) => args.op === 'controlDownloads')).toBe(false);
+  } finally {
+    close();
+    dispose();
+    resetExports(rootScope.myId);
+    Object.defineProperty(rootScope, 'managers', {configurable: true, value: managers});
     rootScope.myId = previous;
   }
 });

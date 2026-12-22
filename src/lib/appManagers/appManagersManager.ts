@@ -285,6 +285,11 @@ export class AppManagersManager {
             return managersByAccount[accountNumber].appGroupCallsManager.fetchRtmpPart(request, dcId);
           });
         },
+        mediaCacheInfo({docId, accountNumber}) {
+          return callbackify(appManagersManager.getManagersByAccount(), (accounts) => {
+            return accounts[accountNumber].appDocsManager.getMediaCacheInfo(docId);
+          });
+        },
         requestDoc(payload) {
           return callbackify(appManagersManager.getManagersByAccount(), (managersByAccount) => {
             const {docId, accountNumber} = payload;

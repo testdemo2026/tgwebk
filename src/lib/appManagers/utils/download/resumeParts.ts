@@ -8,7 +8,7 @@ async function digest(bytes: Uint8Array) {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>));
 }
 
-// The same encrypted cache policy and eviction rules as other Telegram media.
+// Same encryption as media. Desktop keeps these parts outside media eviction.
 // Each put commits one complete part. A crash cannot advance a separate cursor.
 export default class ResumeParts {
   private written = new Set<number>();

@@ -1,3 +1,4 @@
+import {messageOrigin} from '@lib/files/mediaOrigin';
 import renderMediaWithFadeIn from '@helpers/dom/renderMediaWithFadeIn';
 import mediaSizes from '@helpers/mediaSizes';
 import {InputWebFileLocation, Message, PhotoSize, VideoSize, WebDocument} from '@layer';
@@ -51,6 +52,7 @@ export default async function wrapPhoto({photo, message, container, boxWidth, bo
   canHaveVideoPlayer?: boolean,
   uploadingFileName?: string
 }) {
+  if(import.meta.env.VITE_DESKTOP_VERSION) messageOrigin(rootScope.myId, apiManagerProxy, message, photo);
   const ret = {
     loadPromises: {
       thumb: Promise.resolve() as Promise<any>,

@@ -34,6 +34,16 @@ export function usePasscodeActions() {
     await apiManagerProxy.tellServiceWorker('toggleCacheStorage', true);
   }
 
+  async function rotateResumeParts(encrypted: boolean, next?: CryptoKey) {
+    if(!import.meta.env.VITE_DESKTOP_VERSION) return;
+    try {
+      await CacheStorageController.rotateResumeParts(encrypted, next);
+    } catch(error) {
+      await enableCacheStorages();
+      throw error;
+    }
+  }
+
   async function clearCacheStorages() {
     await CacheStorageController.clearEncryptableStorages();
 
@@ -75,6 +85,7 @@ export function usePasscodeActions() {
 
     // * what checks it is written by the worker, with the change, once it takes it: written here before, it stayed
     // * when the change was refused (another worker's went first), in place of that one's
+    await rotateResumeParts(false, encryptionKey);
     await toggleInWorker(true, await exportEncryptionKey(encryptionKey), toStore);
     // * as the worker wrote it, for this tab's reads
     await commonStateStorage.set({passcode: toStore}, true);
@@ -131,6 +142,9 @@ export function usePasscodeActions() {
     await toggleInWorker(false);
     await apiManagerProxy.tellServiceWorker('toggleUsingPasscode', {type: 'full', isUsingPasscode: false});
 
+    // The worker has already committed the switch. A failed part can be
+    // fetched again, but must never interrupt the rest of the unlock transition.
+    if(import.meta.env.VITE_DESKTOP_VERSION) await CacheStorageController.rotateResumeParts(true).catch(noop);
     EncryptionKeyStore.save(null);
     DeferredIsUsingPasscode.resolveDeferred(false);
     rootScope.dispatchEvent('toggle_using_passcode', false);
@@ -154,6 +168,7 @@ export function usePasscodeActions() {
       await disableCacheStorages();
       await clearCacheStorages();
 
+      await rotateResumeParts(true, encryptionKey);
       const exportedKey = await exportEncryptionKey(encryptionKey);
       await apiManagerProxy.changePasscodeInWorker(() => apiManagerProxy.invoke('changePasscode', {
         toStore,

@@ -6,9 +6,10 @@ import withTimeout from '@helpers/schedulers/withTimeout';
 
 vi.mock('@helpers/canvas/scaleMediaElement', () => ({
   // * what drawing a video with no frames comes to: createImageBitmap throws
-  default: () => Promise.reject(new DOMException('The source has no frames', 'InvalidStateError'))
+  default: vi.fn(() => Promise.reject(new DOMException('The source has no frames', 'InvalidStateError')))
 }));
 
+import scaleMediaElement from '@helpers/canvas/scaleMediaElement';
 import {createPosterFromVideo} from '@helpers/createPoster';
 
 // * a video element that seeks at once: what the poster asks of it, and nothing more
@@ -27,4 +28,13 @@ test('the poster of a video with no frames fails instead of never answering', as
   const outcome = await withTimeout(poster.then(() => 'drawn', () => 'failed'), 100, 'still waiting');
 
   expect(outcome).toBe('failed');
+});
+
+test('retries a seek when Chromium reports the frame before it is drawable', async() => {
+  const video = makeSeekingVideo();
+  Object.defineProperties(video, {videoWidth: {value: 320}, videoHeight: {value: 180}});
+  const blob = new Blob(['frame']);
+  vi.mocked(scaleMediaElement).mockRejectedValueOnce(new DOMException('Not yet', 'InvalidStateError'))
+  .mockResolvedValueOnce({blob, size: undefined});
+  expect((await createPosterFromVideo(video)).blob).toBe(blob);
 });

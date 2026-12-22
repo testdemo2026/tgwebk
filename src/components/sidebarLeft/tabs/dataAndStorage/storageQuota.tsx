@@ -15,11 +15,20 @@ import {cachedFilesStorageName, cachedVideoChunksStorageNames, HTTPHeaderNames, 
 import CacheStorageController from '@lib/files/cacheStorage';
 import type {FormatterArgument, FormatterArguments, LangPackKey} from '@lib/langPack';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
-import {createResource, createSignal, JSX, Match, Resource, Switch} from 'solid-js';
+import {createResource, createSignal, For, JSX, Match, Resource, Switch} from 'solid-js';
 import styles from './storageQuota.module.scss';
 
 
 const decimalsForFormatBytes = 1;
+type DiskUsage = {category: string, label?: string, count: number, size: number, disk: number, path: string, protected?: boolean};
+const storage = (globalThis as typeof globalThis & {
+  desktopDownloads?: {storage?: (action: string, category?: string) => Promise<DiskUsage[]>}
+}).desktopDownloads?.storage;
+const labels: Record<string, string> = {
+  Images: '图片', Videos: '视频与播放分片', Audio: '音乐', Voice: '语音', Documents: '文档', Archives: '压缩包',
+  Stickers: '贴纸', Emoji: '自定义表情', GIFs: '动图', Avatars: '头像', Thumbnails: '缩略图', Wallpapers: '聊天壁纸',
+  Other: '其他', Chromium: '浏览器缓存', Transfers: '续传与保留文件', Downloads: '下载成品', Login: '登录和设置'
+};
 
 type ConfirmationArgs = {
   titleLangKey: LangPackKey;
@@ -245,6 +254,25 @@ export const StorageQuota = (props: Props) => {
   const [cachedFilesSizes, cachedFilesSizesActions] = createResource(collectCachedFilesSizes);
   const [cachedVideoStreamChunksSize, cachedVideoStreamChunksSizeActions] = createResource(collectCachedVideoStreamChunksSize);
 
+  const [byPeer, setByPeer] = createSignal(false);
+  const [usage, setUsage] = createSignal<DiskUsage[]>([]);
+  const [diskError, setDiskError] = createSignal(false);
+  const zh = () => document.documentElement.lang.startsWith('zh');
+  async function refresh(action = 'stats', category?: string) {
+    if(!storage) return;
+    try {
+      setUsage(await storage(byPeer() && action === 'stats' ? 'sessions' : action, category));
+      setDiskError(false);
+      if(action === 'purge') {
+        cachedFilesSizesActions.refetch();
+        cachedVideoStreamChunksSizeActions.refetch();
+      }
+    } catch{
+      setDiskError(true);
+    }
+  }
+  void refresh();
+
   const [cacheTimeIdx, setCacheTimeIdx] = createSignal<number>(getInitialCacheTimeIdx(appSettings.cacheTTL));
   const [cacheSizeIdx, setCacheSizeIdx] = createSignal<number>(getInitialCacheSizeIdx(appSettings.cacheSize, cacheSizeOptions));
 
@@ -276,7 +304,7 @@ export const StorageQuota = (props: Props) => {
 
   const btnClass = `${styles.Button} primary btn`;
 
-  const getConfirmation = async(args: ConfirmationArgs) => {
+  const getConfirmation = async(args: ConfirmationArgs | {title: string, description: string}) => {
     try {
       await confirmationPopup({
         ...args,
@@ -301,6 +329,7 @@ export const StorageQuota = (props: Props) => {
     // Note: refetch triggers 'Loading...' to reappear, we don't want that
     const newValue = await collectCachedFilesSizes();
     cachedFilesSizesActions.mutate(newValue);
+    void refresh();
   });
 
   const onClearCachedVideoStreamChunks = wrapAsyncClickHandler(async() => {
@@ -313,6 +342,7 @@ export const StorageQuota = (props: Props) => {
 
     const newValue = await collectCachedVideoStreamChunksSize();
     cachedVideoStreamChunksSizeActions.mutate(newValue);
+    void refresh();
   });
 
   const onClearAllCachedData = wrapAsyncClickHandler(async() => {
@@ -323,9 +353,9 @@ export const StorageQuota = (props: Props) => {
     cachedVideoStreamChunksSizeActions.mutate(0);
 
     await Promise.all([
-      apiManagerProxy.clearCacheStoragesByNames(watchedCachedStorageNames),
+      apiManagerProxy.clearCacheStoragesByNames(storage ? [...watchedCachedStorageNames, 'cachedChatBackgrounds'] : watchedCachedStorageNames),
       // what widgets keep for their messages goes with the cache (docs/sdk-v1.md §5.4)
-      managers.appWidgetsManager.clearWidgetStorage()
+      !storage && managers.appWidgetsManager.clearWidgetStorage()
     ]);
 
     const {newCachedFilesSizes, newCachedVideoStreamChunksSize} = await namedPromises({
@@ -335,6 +365,7 @@ export const StorageQuota = (props: Props) => {
 
     cachedFilesSizesActions.mutate(newCachedFilesSizes);
     cachedVideoStreamChunksSizeActions.mutate(newCachedVideoStreamChunksSize);
+    void refresh();
   });
 
   return (
@@ -351,6 +382,36 @@ export const StorageQuota = (props: Props) => {
         </Row.RightContent>
       </Row>
 
+      {storage ? <>
+        <Row clickable={() => {
+          setByPeer(!byPeer());
+          void refresh();
+        }}>
+          <Row.Title>{byPeer() ? (zh() ? '按类型查看' : 'Show categories') : (zh() ? '按账号和会话查看' : 'Show accounts and chats')}</Row.Title>
+          <Row.Subtitle>{byPeer() ? (zh() ? '共享文件计入每个会话，清理时保留其他会话的引用' : 'Shared files count toward each chat and remain available to other chats.') : ''}</Row.Subtitle>
+        </Row>
+        <Row clickable={() => refresh()}>
+          <Row.Title>{zh() ? '刷新磁盘占用' : 'Refresh disk usage'}</Row.Title>
+          <Row.Subtitle>{diskError() ? (zh() ? '操作失败，点击重试' : 'Failed, click to retry') :
+            (zh() ? '包含播放分片，点击打开缓存目录' : 'Includes streams. Click to open the cache folder.')}</Row.Subtitle>
+        </Row>
+        <For each={usage()}>{(item) => (
+          <Row clickable={() => refresh('open', item.category)}>
+            <Row.Title>{item.label || (zh() ? labels[item.category] : item.category)}</Row.Title>
+            <Row.Subtitle>
+              <bdi dir="auto" title={item.path}>{tryFormatBytes(item.disk)} · {item.count}</bdi>
+            </Row.Subtitle>
+            {!item.protected && item.count > 0 && <Row.RightContent>
+              <Button class={btnClass} onClick={(event) => {
+                event.stopPropagation();
+                void refresh('purge', item.category);
+              }}>
+                <I18nTsx key='StorageQuota.Clear' />
+              </Button>
+            </Row.RightContent>}
+          </Row>
+        )}</For>
+      </> : <>
       <Row>
         <Row.Icon icon='photo_filled' />
         <Row.Title><I18nTsx key='StorageQuota.Images' /></Row.Title>
@@ -375,6 +436,7 @@ export const StorageQuota = (props: Props) => {
         <Row.Subtitle><SizeWithFallback resource={cachedFilesSizes} value={cachedFilesSizes()?.collectedSizeByTypes['other']} /></Row.Subtitle>
       </Row>
 
+      </>}
       <Space amount='1rem' />
 
       <Row>
@@ -414,8 +476,17 @@ export const StorageQuota = (props: Props) => {
       <Space amount='1rem' />
 
       <Button primaryTransparent onClick={onClearAllCachedData} icon='delete'>
-        <I18nTsx key='StorageQuota.ClearAll' />
+        {storage ? (zh() ? '清理全部媒体缓存' : 'Clear all media caches') : <I18nTsx key='StorageQuota.ClearAll' />}
       </Button>
+      {storage && <Button primaryTransparent icon='delete' onClick={wrapAsyncClickHandler(async() => {
+        const managers = bindManagersToSession(rootScope.managers);
+        if(await getConfirmation({
+          title: zh() ? '清除小组件数据' : 'Clear widget data',
+          description: zh() ? '清除本地保存的小组件数据？' : 'Delete locally stored widget data?'
+        })) await managers.appWidgetsManager.clearWidgetStorage();
+      })}>
+        {zh() ? '清除小组件数据' : 'Clear widget data'}
+      </Button>}
     </Section>
   );
 };

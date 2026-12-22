@@ -1,14 +1,9 @@
 import Modes from '@config/modes';
+import {importSettingsFor} from '@lib/files/exportSettings';
 
 export type DriveProxyMode = 'direct' | 'system' | 'custom';
 export type DriveProxyProtocol = 'http' | 'https' | 'socks5';
 export type DriveSettings = {
-  telegramDedup: boolean,
-  telegramByChat: boolean,
-  telegramByType: boolean,
-  telegramConfirm: boolean,
-  telegramStream: boolean,
-  telegramNotify: boolean,
   autoDetectMagnet: boolean,
   autoDetectShare: boolean,
   proxyMode: DriveProxyMode,
@@ -29,12 +24,6 @@ export type DriveSettings = {
   preventSleepDuringTransfer: boolean
 };
 export const defaultDriveSettings: DriveSettings = {
-  telegramDedup: true,
-  telegramByChat: true,
-  telegramByType: true,
-  telegramConfirm: false,
-  telegramStream: false,
-  telegramNotify: true,
   autoDetectMagnet: true,
   autoDetectShare: true,
   proxyMode: 'direct',
@@ -67,12 +56,6 @@ export function normalizeDriveSettings(raw?: Partial<DriveSettings>): DriveSetti
   const uploadSpeed = Number(src.uploadSpeedLimitKBps);
   const proxyPort = Number(src.proxyPort);
   return {
-    telegramDedup: typeof src.telegramDedup === 'boolean' ? src.telegramDedup : defaultDriveSettings.telegramDedup,
-    telegramByChat: typeof src.telegramByChat === 'boolean' ? src.telegramByChat : defaultDriveSettings.telegramByChat,
-    telegramByType: typeof src.telegramByType === 'boolean' ? src.telegramByType : defaultDriveSettings.telegramByType,
-    telegramConfirm: typeof src.telegramConfirm === 'boolean' ? src.telegramConfirm : defaultDriveSettings.telegramConfirm,
-    telegramStream: typeof src.telegramStream === 'boolean' ? src.telegramStream : defaultDriveSettings.telegramStream,
-    telegramNotify: typeof src.telegramNotify === 'boolean' ? src.telegramNotify : defaultDriveSettings.telegramNotify,
     autoDetectMagnet: typeof src.autoDetectMagnet === 'boolean' ? src.autoDetectMagnet : defaultDriveSettings.autoDetectMagnet,
     autoDetectShare: typeof src.autoDetectShare === 'boolean' ? src.autoDetectShare : defaultDriveSettings.autoDetectShare,
     proxyMode: validProxyModes.has(src.proxyMode) ? src.proxyMode : defaultDriveSettings.proxyMode,
@@ -94,8 +77,6 @@ export function normalizeDriveSettings(raw?: Partial<DriveSettings>): DriveSetti
   };
 }
 
-export type TransferPreferences = Pick<DriveSettings, 'telegramStream' | 'telegramConfirm' | 'telegramNotify'>;
-
 export function driveSettingsFor(user: PeerId) {
   // Keep the original per-account key so existing transfers and preferences survive upgrades.
   const key = 'guangya.settings.' + (Modes.test ? 'test.' : '') + (user || 'web');
@@ -111,6 +92,9 @@ export function driveSettingsFor(user: PeerId) {
     // The sidebar, drive window and proxy form can be open at the same time.
     const normalized = normalizeDriveSettings({...loadSettings(), ...patch});
     try {
+      // Preserve transfer preferences before replacing an older provider record.
+      importSettingsFor(user).migrate();
+      if(import.meta.env.VITE_DESKTOP_VERSION && normalized.proxyPassword) normalized.proxyPassword = '••••••••';
       localStorage.setItem(key, JSON.stringify(normalized));
       window.dispatchEvent(new Event(key));
     } catch{}

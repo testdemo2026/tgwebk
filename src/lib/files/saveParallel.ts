@@ -167,9 +167,17 @@ export function saveParallel(
     }
 
     // Only reuse complete raw files in this account's own cache namespace.
-    const {fileName: key, downloadOptions: {size}} = getDownloadMediaDetails(options);
+    const {fileName: key, downloadOptions: {size, cacheCategory, mimeType}} = getDownloadMediaDetails(options);
+    let directory = cache;
+    if(import.meta.env.VITE_DESKTOP_VERSION) {
+      const group = cacheCategory || (mimeType === 'image/gif' ? 'GIFs' :
+        mimeType?.startsWith('image/') ? 'Images' : mimeType?.startsWith('audio/') ? 'Audio' :
+        mimeType?.startsWith('video/') ? 'Videos' : 'Documents');
+      const root = await cache.getDirectoryHandle('tgwebk', {create: true});
+      directory = await root.getDirectoryHandle(group, {create: true});
+    }
     const name = 'tweb-' + prefs.cacheId + '-' + key + '.cache';
-    const target = await cache.getFileHandle(name, {create: true});
+    const target = await directory.getFileHandle(name, {create: true});
     const cached = await target.getFile();
     const file = size && cached.size === size ? cached : await download(target);
     check();

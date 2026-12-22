@@ -78,7 +78,7 @@ test('prefix PUT overlaps appends, survives restart and reserves the tail for de
       await gate.promise;
     }
   });
-  await call('add', {files: [file], stream: true, part: MiB});
+  await call('add', {files: [file], stream: true, fast: true, part: MiB});
   const [{id}] = (await call('plan')).jobs;
   await append(id, 0, partSize - MiB);
   assert.deepEqual((await call('plan')).jobs.map(j => j.phase), ['download']);
@@ -106,7 +106,7 @@ test('prefix PUT overlaps appends, survives restart and reserves the tail for de
   await call('step', {id});
   assert.deepEqual(events, ['get_res_center_token', 1, 2, 3, 'POST', 'file/get_info_by_task_id']);
   assert.deepEqual((await call('list')).jobs, []);
-  await call('add', {files: [{...file, source: 'document:456'}], stream: true, part: MiB});
+  await call('add', {files: [{...file, source: 'document:456'}], stream: true, fast: true, part: MiB});
   const other = (await call('plan')).jobs[0].id;
   await append(other, 0, partSize);
   await call('prefix', {id: other, uploaded: 0});
@@ -123,7 +123,7 @@ test('an interrupted prefix resumes from its checkpoint after the download', asy
       throw new Error('Offline');
     }
   });
-  await call('add', {files: [file], stream: true, part: MiB});
+  await call('add', {files: [file], stream: true, fast: true, part: MiB});
   const [{id}] = (await call('plan')).jobs;
   await append(id, 0, partSize * 2);
   await call('prefix', {id, uploaded: 0});

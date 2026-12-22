@@ -673,6 +673,24 @@ export const AppCloudDrivesTab =
 export const AppDownloadsTab =
   scaffoldSolidJSTabEventable({
     title: 'Transfers.Settings',
+    getComponentModule: () => import('@components/sidebarLeft/tabs/transferSettings')
+  });
+
+export const AppUploadSettingsTab =
+  scaffoldSolidJSTabEventable({
+    title: 'Transfers.UploadSettings',
+    getComponentModule: () => import('@components/sidebarLeft/tabs/uploads')
+  });
+
+export const AppDriveTransferSettingsTab =
+  scaffoldSolidJSTabEventable({
+    title: 'Drive.TransferPreferences',
+    getComponentModule: () => import('@components/sidebarLeft/tabs/driveTransferSettings')
+  });
+
+export const AppDownloadSettingsTab =
+  scaffoldSolidJSTabEventable({
+    title: 'Transfers.DownloadSettings',
     getComponentModule: () => import('@components/sidebarLeft/tabs/downloads')
   });
 

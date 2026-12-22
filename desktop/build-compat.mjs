@@ -21,13 +21,16 @@ export function desktopCacheCompatibility() {
       const file = id.replace(/\\/g, '/').split('?')[0];
       if(file.endsWith('/src/lib/files/cacheStorage.ts')) {
         const signature = 'function getEntryRequestPath(entryName: string)';
-        if(!source.includes(signature)) throw new Error('Upstream cache entry helper changed; review desktop compatibility');
+        if(!source.includes(signature) || !source.includes('caches.open(this.dbName)') || !source.includes('caches.delete(this.dbName)')) throw new Error('Upstream cache entry helper changed; review desktop compatibility');
         return transformWithMap(source, (s) => {
           s.prepend(
             'import {cacheKey} from \'@desktop/cacheKey\';\n' +
             'function getEntryRequestPath(entryName: string) { return cacheKey(getUnmappedEntryRequestPath(entryName)); }\n'
           );
           s.replace(signature, 'function getUnmappedEntryRequestPath(entryName: string)');
+          s.prepend('import {openMedia, clearMedia} from \'@desktop/mediaCache\';\n');
+          s.replace('caches.open(this.dbName)', 'openMedia(this.dbName)');
+          s.replace('caches.delete(this.dbName)', 'clearMedia(this.dbName, wipe)');
         });
       }
       if(file.endsWith('/src/lib/serviceWorker/cache.ts')) {

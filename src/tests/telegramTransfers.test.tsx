@@ -28,12 +28,12 @@ it.each([false, true])('queues with the account download mode (fast=%s) independ
     localStorage.setItem(downloadModeKey(rootScope.myId), fast ? '1' : '0');
     for(const settings of [{}, {telegramByChat: false}, {telegramByType: false}, {telegramByChat: false, telegramByType: false}]) {
       bridge.mockClear();
-      localStorage.setItem('guangya.settings.8236', JSON.stringify(settings));
+      localStorage.setItem('guangya.settings.8236', JSON.stringify({...settings, telegramKeepCache: fast}));
       openTransfers(docs);
       await vi.waitFor(() => expect(bridge.mock.calls.some(([, args]) => args.action === 'add')).toBe(true));
       expect(document.querySelector('dialog')).toBeNull();
       const args = bridge.mock.calls.find(([, args]) => args.action === 'add')[1];
-      expect(args).toMatchObject({path, organize: true, force: false, stream: false, fast, part: fast ? 1048576 : undefined});
+      expect(args).toMatchObject({path, organize: true, force: false, stream: true, keepCache: fast, fast, part: fast ? 1048576 : undefined});
       expect(args.files.map((f: {folders: string[]}) => f.folders)).toEqual(
         ['视频', '图片', '音频', '文档', '压缩包', '应用程序', '其他', '视频'].map(category =>
           [settings.telegramByChat !== false && '电影_频道', settings.telegramByType !== false && category].filter(Boolean)));
@@ -55,7 +55,7 @@ it('queues an album, continues reading after the confirmation dialog closes', as
   const previous = rootScope.myId;
   const previousManagers = rootScope.managers;
   rootScope.myId = 8234;
-  localStorage.setItem('guangya.settings.8234', JSON.stringify({telegramConfirm: true}));
+  localStorage.setItem('guangya.settings.8234', JSON.stringify({telegramConfirm: true, telegramStream: false}));
   const read = vi.fn(async() => new Uint8Array([1, 2, 3]));
   Object.defineProperty(rootScope, 'managers', {value: {appMessagesManager: {readTelegramTransfer: read}}, configurable: true});
   let submitted: {name: string, source: string}[];
@@ -173,7 +173,8 @@ it.each([[false, false], [true, false], [false, true], [true, true]])('keeps ord
     const sequence = Array.from({length: 20}, (_, i) => i);
     expect(requested).toEqual(sequence);
     expect(received).toEqual(sequence);
-    expect(boundary).toBe(fast ? 11 : 8);
+    // Seven committed parts plus two windows of four, including the pending write.
+    expect(boundary).toBe(fast ? 7 + 2 * 4 : 8);
     expect(prefixAt).toBe(stream ? 10 : undefined);
   } finally {
     release();

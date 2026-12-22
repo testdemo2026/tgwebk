@@ -25,6 +25,9 @@ export default function getPhotoDownloadOptions(photo: MyPhoto | MyDocument, pho
   };
 
   return {
+    ...(import.meta.env.VITE_DESKTOP_VERSION ? {
+      cacheCategory: isVideoSize ? 'Avatars' : isDocument || ['s', 'a', 'b'].includes(photoSize.type) ? 'Thumbnails' : 'Images'
+    } : {}),
     dcId: photo.dc_id,
     location,
     // A videoSize carries a real downloadable byte size — without it the

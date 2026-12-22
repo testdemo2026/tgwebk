@@ -1,8 +1,9 @@
 const {transferFolders} = require('./transferFolders.cjs');
 const {DatabaseSync} = require('node:sqlite');
-const {createHash, randomUUID} = require('node:crypto');
-const {mkdirSync, createReadStream} = require('node:fs');
-const {open, rm, stat} = require('node:fs/promises');
+const {fingerprint} = require('./transferFingerprint.cjs');
+const {randomUUID} = require('node:crypto');
+const {mkdirSync} = require('node:fs');
+const {open, stat} = require('node:fs/promises');
 const {join} = require('node:path');
 const {upload, partSize, abortMultipart} = require('./upload.cjs');
 
@@ -28,24 +29,9 @@ async function readPart(path, offset, length) {
   }
 }
 
-async function fingerprint(path, size) {
-  const block = size <= 0x8000000 ? 262144 : size <= 0x10000000 ? 524288 : size <= 0x20000000 ? 1048576 : 2097152;
-  const gcid = createHash('sha1');
-  const sha = createHash('sha256');
-  let rest = Buffer.alloc(0);
-  for await (const bytes of createReadStream(path, {highWaterMark: block})) {
-    sha.update(bytes);
-    const data = rest.length ? Buffer.concat([rest, bytes]) : bytes;
-    if(data.length >= block) gcid.update(createHash('sha1').update(data.subarray(0, block)).digest());
-    rest = data.length >= block ? data.subarray(block) : data;
-  }
-  if(rest.length) gcid.update(createHash('sha1').update(rest).digest());
-  return {gcid: gcid.digest('hex').toUpperCase(), hash: sha.digest('hex')};
-}
-
 // A prefix PUT and a tail append can overlap. Controls and finalization take both locks.
 // Paths, OSS capabilities and the raw upload state never cross IPC.
-function createTransfers(directory, safeStorage, activity = () => {}) {
+function createTransfers(directory, safeStorage, activity = () => {}, cacheDirectory = directory) {
   mkdirSync(directory, {recursive: true});
   const db = new DatabaseSync(join(directory, 'transfers.sqlite'));
   db.exec(`
@@ -85,7 +71,8 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
   async function readState(buffer) {
     if(buffer) return JSON.parse((await safeStorage.decryptStringAsync(Buffer.from(buffer))).result);
   }
-  const filePath = id => join(directory, id + '.part');
+  const cache = require('./transferCache.cjs').transferCache(db, cacheDirectory, directory);
+  const filePath = cache.path;
   const save = job => query('UPDATE jobs SET data=?, status=? WHERE id=?').run(JSON.stringify(job), job.status, job.id);
   const active = scope => !!query('SELECT 1 FROM jobs WHERE scope=? AND status=\'running\'').get(scope);
   const pending = scope => query('SELECT * FROM jobs WHERE scope=? AND status=\'running\' ORDER BY rowid LIMIT 1').get(scope);
@@ -98,6 +85,14 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
       db.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  function discard(id) {
+    transaction(() => {
+      cache.schedule(id);
+      query('DELETE FROM jobs WHERE id=?').run(id);
+    });
+    cache.flush(id);
   }
 
   const locks = new Map();
@@ -153,7 +148,7 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
       const root = args.organize ? await folders.root(args.path) : [];
       const rootId = root.at(-1)?.id || parentId;
       const seen = new Set();
-      const fast = args.fast !== false;
+      const fast = args.fast === true;
       const part = fast && [262144, chunk, 1048576].includes(args.part) ? args.part : chunk;
       const reasons = [];
       const destination = args.organize ? ['我的云盘', ...root.map(item => item.name)].join(' / ') :
@@ -172,7 +167,7 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
         const reason = seen.has(file) ? 'batch' : queued ?
           'queued' : await saved({force, file, rootId, hash: known?.hash}) ? 'saved' : '';
         const stream = args.stream === true && size > partSize;
-        const job = {id: randomUUID(), file, source, peerId, mid, name, size, rootId, parentId: rootId, destination, force, fast, part, stream,
+        const job = {id: randomUUID(), file, source, peerId, mid, name, size, rootId, parentId: rootId, destination, force, fast, part, stream, keepCache: args.keepCache === true,
           parents: args.organize ? root.map(item => item.id) : [rootId].filter(Boolean),
           status: 'running', offset: 0, uploaded: 0, phase: 'download'};
         if(!reason) {
@@ -285,8 +280,7 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
           save(job);
         } else if(action === 'cancel') {
           if(job.stream) await readState(row.checkpoint).then(state => abortMultipart(request, state)).catch(() => {});
-          await rm(filePath(job.id), {force: true});
-          query('DELETE FROM jobs WHERE id=?').run(job.id);
+          discard(job.id);
         } else {
           job.status = action === 'pause' ? 'paused' : 'running';
           job.retryAt = 0;
@@ -312,10 +306,9 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
         job.retryAt = 0;
         const skip = async() => {
           if(job.stream) await readState(row.checkpoint).then(state => abortMultipart(request, state)).catch(() => {});
-          query('DELETE FROM jobs WHERE id=?').run(job.id);
+          discard(job.id);
           result.duplicate = true;
           rates.delete(job.id);
-          await rm(path, {force: true}).catch(() => {});
         };
         try {
           if(args.failed) throw new Error('Source');
@@ -383,14 +376,16 @@ function createTransfers(directory, safeStorage, activity = () => {}) {
             } else {
               if(!fileId) throw new Error('Pending');
               rates.delete(job.id);
+              const keep = job.keepCache && job.name;
               transaction(() => {
+                cache.schedule(job.id, keep);
                 result.completed = job.name;
                 result.finished = {id: job.id, peerId: job.peerId, mid: job.mid, name: job.name, size: job.size, fast: job.fast};
                 query('INSERT OR REPLACE INTO saved_files VALUES(?,?,?,?,?,?)').run(scope, job.rootId ?? job.parentId,
                   job.hash, job.file, fileId, JSON.stringify(job.parents || [job.parentId]));
                 query('DELETE FROM jobs WHERE id=?').run(job.id);
               });
-              await rm(path, {force: true}).catch(() => {});
+              cache.flush(job.id, keep);
             }
           }
         } catch(error) {

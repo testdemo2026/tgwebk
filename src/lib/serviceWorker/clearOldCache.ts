@@ -29,9 +29,9 @@ async function clearOldCacheInWatchedStorages({onStorageError}: ClearOldCacheInW
   const settings = await commonStateStorage.get('settings');
   const cacheTTLSeconds = settings?.cacheTTL;
 
-  if(typeof cacheTTLSeconds !== 'number' || !cacheTTLSeconds) return;
+  if(!cacheTTLSeconds && !settings?.cacheSize) return;
 
-  const referenceTimeSeconds = Math.floor(Date.now() / 1000 - cacheTTLSeconds);
+  const referenceTimeSeconds = cacheTTLSeconds ? Math.floor(Date.now() / 1000 - cacheTTLSeconds) : 0;
 
   log({referenceTimeSeconds, cacheTTLSeconds});
 

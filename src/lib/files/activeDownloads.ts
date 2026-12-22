@@ -21,6 +21,12 @@ type RecordData = {
 };
 
 export type TransferControl = (action: 'pause' | 'resume' | 'cancel' | 'priority') => void;
+// Export checkpoints and both history flags are already durable in the desktop store.
+const [exportsToTelegram, setExportsToTelegram] = createSignal<DownloadTask[]>([]);
+export function syncExportUploads(rows: DownloadTask[]) {
+  setExportsToTelegram(rows);
+}
+
 const [linked, setLinked] = createSignal<DownloadTask[]>([]);
 const [tasks, setTasks] = createSignal<DownloadTask[]>([]);
 const histories = new Map<PeerId, Promise<void>>();
@@ -28,7 +34,7 @@ const pending = new Map<PeerId, ReturnType<typeof setTimeout>>();
 const historyKey = (user: PeerId) => 'history-' + downloadModeKey(user);
 
 export function downloads(user: PeerId) {
-  return [...tasks(), ...linked()].filter((task) => task.user === user);
+  return [...tasks(), ...linked(), ...exportsToTelegram()].filter((task) => task.user === user);
 }
 
 export function activeDownloads(user: PeerId) {
@@ -98,7 +104,13 @@ export function cancelDownloads(user: PeerId, selection: DownloadTask[]) {
 }
 
 export function forgetDownloads(user: PeerId, logout = false, upload?: boolean) {
+  if(!logout && upload !== false) {
+    for(const task of exportsToTelegram()) {
+      if(task.user === user && task.phase() === 'completed') task.remove();
+    }
+  }
   if(logout) {
+    setExportsToTelegram(list => list.filter(task => task.user !== user));
     setLinked(list => list.filter(task => task.user !== user));
     downloads(user).forEach((task) => task.pause());
     clearTimeout(pending.get(user));
@@ -121,6 +133,7 @@ export class DownloadTask {
   public phase = this.state[0];
   public progress = this.stats[0];
   public control?: TransferControl;
+  public exportInfo?: {target: string, detail?: string, threadId?: number, skipped?: boolean};
   public transfer?: DownloadBlob;
   public retry?: () => void;
   public prioritize?: () => void;
@@ -214,7 +227,7 @@ type LinkedFile = {id: string, peerId: PeerId, mid: number, name: string, size: 
 function linkedTask(user: PeerId, file: LinkedFile) {
   const {id, peerId, mid, name, size, fast} = file;
   return new DownloadTask(user, {
-    name, size, fast: fast !== false, mediaId: id, guangyaId: id, source: {peerId, mid}, done: 0, phase: 'waiting'
+    name, size, fast: fast === true, mediaId: id, guangyaId: id, source: {peerId, mid}, done: 0, phase: 'waiting'
   });
 }
 

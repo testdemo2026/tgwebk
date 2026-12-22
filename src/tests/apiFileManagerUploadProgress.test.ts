@@ -1,11 +1,13 @@
 import '@helpers/peerIdPolyfill';
 import makeUploadFileManager from '@/tests/helpers/uploadFileManager';
 import {AppMessagesManager} from '@appManagers/appMessagesManager';
+import {uploadDefaults} from '@appManagers/utils/upload/uploadQueue';
 import type {Progress} from '@lib/appDownloadManager';
 
 describe('ApiFileManager.upload progress', () => {
   it('counts the exact tail when it is acknowledged before full-size slices', async() => {
     const {manager} = makeUploadFileManager();
+    manager.configureUploads({...uploadDefaults, fastUpload: true});
     const pending = new Map<number, () => void>();
     const invokeApi = vi.fn((_: string, {file_part}: {file_part: number}) =>
       new Promise<boolean>(resolve => pending.set(file_part, () => resolve(true))));

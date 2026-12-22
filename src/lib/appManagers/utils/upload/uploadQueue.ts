@@ -1,4 +1,4 @@
-export const uploadDefaults = {fastUpload: true, uploadFiles: 3, uploadThreads: 12, uploadPool: 4, uploadRate: 0, uploadRetries: 3};
+export const uploadDefaults = {fastUpload: false, uploadFiles: 3, uploadThreads: 12, uploadPool: 4, uploadRate: 0, uploadRetries: 3};
 export type UploadSettings = typeof uploadDefaults;
 
 type Job = {
@@ -6,6 +6,7 @@ type Job = {
   parts: number,
   partSize: number,
   size: number,
+  ready?: (part: number) => boolean,
   run: (part: number) => Promise<void>,
   complete: () => void,
   fail: (error: unknown) => void,
@@ -33,6 +34,7 @@ export default class UploadQueue {
   private timer: ReturnType<typeof setTimeout>;
 
   public configure(settings: UploadSettings) {
+    if((Object.keys(uploadDefaults) as (keyof UploadSettings)[]).every(key => settings[key] === this.settings[key])) return;
     this.settings = {...settings};
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -67,6 +69,10 @@ export default class UploadQueue {
     }
   }
 
+  public wake() {
+    this.pump();
+  }
+
   private pump() {
     if(this.timer) return;
     const {fastUpload, uploadRate} = this.settings;
@@ -74,13 +80,13 @@ export default class UploadQueue {
     const uploadThreads = fastUpload ? this.settings.uploadThreads : 8;
     const files: Pending[] = [];
     for(const job of this.jobs.values()) {
-      if(job.paused) continue;
+      if(job.paused || !job.active && !job.retries.length && job.ready && !job.ready(job.next)) continue;
       files.push(job);
       if(files.length >= uploadFiles) break;
     }
 
     while(this.active < 32) {
-      const job = files.filter(j => (j.retries.length || j.next < j.parts) && j.active < Math.min(j.window, uploadThreads))
+      const job = files.filter(j => (j.retries.length || j.next < j.parts && (!j.ready || j.ready(j.next))) && j.active < Math.min(j.window, uploadThreads))
       .sort((a, b) => a.active - b.active)[0];
       if(!job) return;
       const now = performance.now();

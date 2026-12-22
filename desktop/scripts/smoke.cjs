@@ -10,14 +10,14 @@ const {existsSync, mkdirSync, readFileSync, realpathSync} = require('node:fs');
   delete env.ELECTRON_RUN_AS_NODE;
   const packaged = process.argv.includes('--packaged');
   const folder = process.argv.includes('--folder');
-  const folderRoot = path.resolve(__dirname, `../release/tgwebk-${require('../package.json').version}-Portable`);
+  const folderRoot = process.env.TWEB_SMOKE_FOLDER || path.resolve(__dirname, `../release/tgwebk-${require('../package.json').version}-Portable`);
   const electron = await _electron.launch({
     executablePath: folder ? path.join(folderRoot, 'tgwebk.exe') : packaged ? path.resolve(__dirname, '../release/win-unpacked/tgwebk.exe') : require('electron'),
     args: packaged || folder ? [] : [path.resolve(__dirname, '..')],
     env
   });
   try {
-    const page = await electron.firstWindow();
+    const page = await require('./app-page.cjs')(electron);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.waitForLoadState('domcontentloaded');
@@ -69,7 +69,7 @@ const {existsSync, mkdirSync, readFileSync, realpathSync} = require('node:fs');
     assert.equal(errors.length, 0, errors.join('\n'));
     if(folder) {
       const storage = await electron.evaluate(({app, session}) => ({
-        paths: Object.fromEntries(['home', 'appData', 'userData', 'sessionData', 'temp', 'logs', 'crashDumps', 'downloads'].map((name) => [name, app.getPath(name)])),
+        paths: Object.fromEntries(['home', 'desktop', 'appData', 'userData', 'sessionData', 'temp', 'logs', 'crashDumps', 'downloads'].map((name) => [name, app.getPath(name)])),
         env: Object.fromEntries(['TEMP', 'TMP', 'TMPDIR', 'APPDATA', 'LOCALAPPDATA', 'CHROME_LOG_FILE', 'ELECTRON_LOG_FILE', 'HOME', 'USERPROFILE'].map((name) => [name, process.env[name]])),
         profile: process.env.HOMEDRIVE + process.env.HOMEPATH,
         sessionPath: session.defaultSession.storagePath,
@@ -80,12 +80,14 @@ const {existsSync, mkdirSync, readFileSync, realpathSync} = require('node:fs');
         cwd: process.cwd()
       }));
       assert.equal(storage.profile, storage.paths.home);
+      assert.equal(storage.paths.desktop, path.join(storage.paths.home, 'Desktop'));
+      assert.ok(existsSync(storage.paths.desktop));
       assert.equal(storage.paths.userData, path.join(folderRoot, 'Data'));
-      assert.equal(storage.paths.sessionData, path.join(folderRoot, 'Data'));
+      assert.equal(storage.paths.sessionData, path.join(folderRoot, 'Data', 'Chromium'));
       assert.equal(storage.sessionPath, storage.paths.sessionData);
       assert.equal(storage.drivePath, null);
-      assert.equal(storage.switches['user-data-dir'], storage.paths.userData);
-      assert.equal(storage.switches['disk-cache-dir'], path.join(folderRoot, 'Cache'));
+      assert.equal(storage.switches['user-data-dir'], storage.paths.sessionData);
+      assert.equal(storage.switches['disk-cache-dir'], path.join(folderRoot, 'Cache', 'Chromium', 'HTTP'));
       assert.equal(storage.switches['log-file'], storage.env.CHROME_LOG_FILE);
       assert.equal(storage.switches['crash-dumps-dir'], storage.paths.crashDumps);
       const login = path.join(folderRoot, 'Login');
@@ -97,7 +99,11 @@ const {existsSync, mkdirSync, readFileSync, realpathSync} = require('node:fs');
       assert.ok(existsSync(state), 'Guangya profile state missing on first launch');
       const paths = await page.evaluate(() => window.desktopDownloads.paths());
       assert.equal(paths.destination, storage.paths.downloads);
-      assert.equal(paths.cache, path.join(storage.paths.sessionData, 'Service Worker', 'CacheStorage'));
+      for(const direction of ['ToCloud', 'ToTelegram']) {
+        assert.ok(existsSync(path.join(folderRoot, 'Transfers', direction)));
+      }
+      assert.equal(paths.cache, path.join(folderRoot, 'Cache', 'Telegram'));
+      assert.equal(path.join(folderRoot, 'Cache', 'Chromium', 'Assets'), realpathSync(path.join(storage.paths.sessionData, 'Service Worker', 'CacheStorage')));
       for(const value of [...Object.values(storage.paths), ...Object.values(storage.env), storage.cwd]) {
         const relative = path.relative(folderRoot, value);
         assert.ok(!relative.startsWith('..') && !path.isAbsolute(relative), `Outside portable folder: ${value}`);

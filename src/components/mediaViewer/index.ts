@@ -40,6 +40,8 @@ import copyMessageMediaWithFeedback from '@components/copyMessageMediaWithFeedba
 import {canEditMessageMediaWithEditor, getEditMediaLangKey} from '@components/chat/editMessageMedia';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import AlbumThumbs, {AlbumThumbItem, ALBUM_THUMBS_CLASSNAME, getAlbumThumbsHeight} from '@components/mediaViewer/albumThumbs';
+import {messageOrigin} from '@lib/files/mediaOrigin';
+import rootScope from '@lib/rootScope';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {batch, createSignal} from 'solid-js';
 import {render} from 'solid-js/web';
@@ -787,6 +789,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     const fromId = (message as Message.message).fwd_from && !message.fromId ? getFwdFromName((message as Message.message).fwd_from) : message.fromId;
     const media = getMediaFromMessageOrRich(message, index);
 
+    if(import.meta.env.VITE_DESKTOP_VERSION) messageOrigin(rootScope.myId, apiManagerProxy, message, media);
     const isSponsored = !!(message as Message.message).pFlags.sponsored || !message.fromId;
     const noAuthor = isSponsored;
     const isServiceMessage = message._ === 'messageService';

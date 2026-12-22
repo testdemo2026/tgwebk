@@ -1,3 +1,4 @@
+import {mediaOrigin} from '@lib/files/mediaOrigin';
 import {joinDeepPath} from '@helpers/object/setDeepProperty';
 import {UserProfilePhoto, ChatPhoto, InputFileLocation, Photo} from '@layer';
 import {DownloadOptions} from '@appManagers/apiFileManager';
@@ -167,6 +168,9 @@ export class AppAvatarsManager extends AppManager {
       photo_id: photo.photo_id
     };
 
+    if(import.meta.env.VITE_DESKTOP_VERSION) {
+      mediaOrigin(this.rootScope.myId, peerId, this.appPeersManager.getPeer(peerId), ['peerPhoto_' + photo.photo_id]);
+    }
     const downloadOptions: DownloadOptions = {dcId: photo.dc_id, location: peerPhotoFileLocation};
     if(size === 'photo_big') {
       peerPhotoFileLocation.pFlags.big = true;

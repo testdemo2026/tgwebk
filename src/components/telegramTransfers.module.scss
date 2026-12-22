@@ -47,16 +47,17 @@
   summary { cursor: pointer; color: var(--primary-color); font-weight: 600; font-size: 14px; }
 }
 .folders {
-  --size: 25px;
-  border: 1px solid var(--border-color, #8883);
+  --size: 26px;
+  background: var(--light-filled-secondary-text-color);
   border-radius: 12px;
   overflow: hidden;
-  nav { display: flex; align-items: center; overflow: auto; padding: 4px 8px; background: var(--light-primary-color); }
+  nav { display: flex; align-items: center; overflow: auto; padding: 4px 8px; color: var(--secondary-text-color); border-block-end: 1px solid var(--border-color); }
   button { padding: 8px; color: var(--primary-color); white-space: nowrap; cursor: pointer; font-size: 14px; }
   nav button:last-child { color: var(--primary-text-color); font-weight: 600; }
   section { max-height: 28vh; min-height: 104px; overflow: auto; padding: 6px; }
   section p { text-align: center; color: var(--secondary-text-color); }
-  section button { width: 100%; display: flex; gap: 12px; align-items: center; color: inherit; border-radius: 8px; }
+  section button > span:last-child { color: var(--secondary-text-color); font-size: 18px; }
+  section button { min-height: 46px; width: 100%; display: flex; gap: 12px; align-items: center; color: inherit; border-radius: 8px; }
   button:hover { background: var(--light-primary-color); }
   bdi { overflow: hidden; text-overflow: ellipsis; margin-inline-end: auto; }
 }

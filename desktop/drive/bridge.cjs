@@ -33,7 +33,7 @@ function createBridge(request = fetch, storage, transfers) {
       if(!storage && args.op === 'status') return {signedIn: false};
       if(!storage && !['send', 'qrStart', 'logout'].includes(args.op)) return {error: 'Expired'};
       if(sessions.size >= 32) return {error: 'Failed'};
-      sessions.set(key, {});
+      sessions.set(key, {key});
     }
     const session = sessions.get(key);
     if(args.op === 'lock' && args.ref && args.ref === session.vault) {
@@ -45,15 +45,19 @@ function createBridge(request = fetch, storage, transfers) {
       }
     }
     if(args.vault && session.vault !== args.vault) return {error: 'Locked'};
-    if(session.transfer) {
-      await session.transfer;
+    const transfer = args.op === 'telegramTransfer';
+    if(session.busy) {
+      if(!session.transfer && !transfer) return {error: 'Busy'};
+      // Don't make a transfer poll and re-send its bytes while a directory
+      // listing owns the account. Never cross a logout while waiting.
+      await session.busy;
+      if(sessions.get(key) !== session) return {error: 'AccountChanged'};
       return dispatch(key, args, bytes, internal);
     }
-    if(session.busy) return {error: 'Busy'};
     let release;
-    if(args.op === 'telegramTransfer') session.transfer = new Promise(resolve => { release = resolve; });
+    session.transfer = transfer;
+    session.busy = new Promise(resolve => { release = resolve; });
     clearTimeout(session.timer);
-    session.busy = true;
     session.private = !!args.vault;
     try {
       if(args.op === 'setTransferConfig' || args.op === 'setPowerSave') return {};
@@ -65,7 +69,8 @@ function createBridge(request = fetch, storage, transfers) {
       if(!session.call) {
         const saved = storage && await stored(() => storage.load(key));
         const persist = storage && ((next) => stored(() => storage.save(key, next)));
-        session.call = createClient(request, saved, persist, (address, kind, thumb) => media.register(session.private ? session : key, address, kind, thumb));
+        const accountRequest = request.forAccount ? request.forAccount(key).request : request;
+        session.call = createClient(accountRequest, saved, persist, (address, kind, thumb) => media.register(session.private ? session : key, address, kind, thumb));
       }
       const run = internal || (args.op === 'telegramTransfer' && transfers ?
         (owner, _api, request, fail) => () => {
@@ -120,7 +125,7 @@ function createBridge(request = fetch, storage, transfers) {
       }
       session.busy = false;
       session.transfer = undefined;
-      release?.();
+      release();
       if(sessions.get(key) === session && !session.vault) {
         session.timer = setTimeout(() => drop(key), 3600000);
         session.timer.unref();

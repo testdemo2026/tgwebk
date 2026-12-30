@@ -1,12 +1,13 @@
 import {getStar3DFieldWidth, getStar3DLook, getStar3DMotion} from '@components/star3D/policy';
-import {resolveOptions} from '@vendor/telegram-3d-star/src/options';
+import {getStar3DPoster} from '@components/star3D/assets';
+import {projection} from '@components/star3D/renderer';
 import {computeFinalBackgroundColor} from '@components/messageSpoilerOverlay/utils';
 
 describe('Star3D', () => {
   test('the animation level decides what the star does, never the OS preference by itself', () => {
     expect(getStar3DMotion(0)).toBeUndefined();
-    expect(getStar3DMotion(1)).toEqual({autoplay: false, interactive: false, reducedMotion: false});
-    expect(getStar3DMotion(2)).toEqual({autoplay: true, interactive: true, reducedMotion: false});
+    expect(getStar3DMotion(1)).toEqual({interactive: false});
+    expect(getStar3DMotion(2)).toEqual({interactive: true});
   });
 
   test('the field is as wide as its clip, and never reaches past either edge of it', () => {
@@ -17,10 +18,26 @@ describe('Star3D', () => {
     expect(getStar3DFieldWidth(100, 80)).toBe(0);
   });
 
-  test('the package takes the particles\' canvas and tweb\'s reduced motion', () => {
-    const canvas = document.createElement('canvas');
-    expect(resolveOptions({particles: canvas, reducedMotion: false})).toMatchObject({particles: canvas, reducedMotion: false});
-    expect(resolveOptions({})).toMatchObject({particles: null, reducedMotion: undefined});
+  test('quarter turns expose the thickness and a full turn restores the face', () => {
+    const side = projection(Math.PI / 2, 0);
+    expect(side.xx).toBeCloseTo(0);
+    expect(side.zx).toBeCloseTo(1);
+    expect(projection(Math.PI, 0).xx).toBeCloseTo(-1);
+    expect(projection(2 * Math.PI, 0).xx).toBeCloseTo(1);
+  });
+
+  test('both colorways have self-contained scalable fallbacks for each theme', () => {
+    const images = new Set<string>();
+    for(const kind of ['premium', 'stars'] as const) {
+      for(const theme of ['light', 'dark'] as const) {
+        const poster = getStar3DPoster(kind, theme);
+        const svg = decodeURIComponent(poster.split(',')[1]);
+        expect(svg).toContain('viewBox="-30 -30 180 180"');
+        expect(svg).not.toMatch(/href=|<image/);
+        images.add(poster);
+      }
+    }
+    expect(images.size).toBe(4);
   });
 
   test('the look follows the luminance of what is painted behind it', () => {

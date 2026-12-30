@@ -15,7 +15,7 @@
 下载时一并保存同名的 `.sha256` 文件。在 PowerShell 中进入下载目录，按实际文件名执行以下命令。校验失败时请勿运行。
 
 ```powershell
-$file = "tgwebk-0.2.29-x64-Folder-Portable.zip"
+$file = "tgwebk-0.2.30-x64-Folder-Portable.zip"
 $expected = ((Get-Content -LiteralPath "$file.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) { throw "校验失败" }
 ```
@@ -60,4 +60,4 @@ tgwebk 基于 [Telegram Web K](https://github.com/morethanwords/tweb) 和 [Webog
 
 [第三方许可与来源](THIRD_PARTY_NOTICES.md) · [各版本源码与安装包](https://github.com/testdemo2026/tgwebk/releases)
 
-**再分发提示**　0.2.29 包含仅授权 GPL 第 2 版的 3D 星形组件。该组件与主项目的许可兼容性尚未解决，重新分发前请查看[具体说明](THIRD_PARTY_NOTICES.md#版本兼容性)。
+从 0.2.30 起，星形效果由[项目自身的绘制代码](src/components/star3D)生成。需要再分发时请使用新版，历史版本说明见[版本兼容性](THIRD_PARTY_NOTICES.md#版本兼容性)。

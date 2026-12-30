@@ -12,10 +12,11 @@ test('bundles the original project and component licenses without local paths', 
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   packageNotices(dir);
   const notices = readFileSync(join(dir, 'THIRD_PARTY_NOTICES.txt'), 'utf8');
-  for(const file of ['LICENSE', 'desktop/drive/LICENSE', 'src/vendor/telegram-3d-star/LICENSE']) {
+  for(const file of ['LICENSE', 'desktop/drive/LICENSE', 'src/vendor/solid/LICENSE']) {
     assert.ok(notices.includes(readFileSync(resolve(__dirname, '../..', file), 'utf8')));
   }
   assert.ok(!notices.includes(resolve(__dirname, '../..')));
+  assert.doesNotMatch(notices, /telegram-3d-star|GPL-2\.0-only/);
 });
 
 test('verifies the archived ASAR and the outer portable ZIP', {skip: process.platform !== 'win32'}, (t) => {

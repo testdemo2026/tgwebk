@@ -1,29 +1,20 @@
 import type {AnimationLevel} from '@helpers/liteMode';
-import type {StarOptions} from '@vendor/telegram-3d-star/src/index';
-import {PAGE_COLORS, resolveLook, type Look} from '@vendor/telegram-3d-star/src/options';
+import {LIGHT_LUMINANCE, relativeLuminance, rgbaToHexa, type ColorRgb} from '@helpers/color';
+import type {StarTheme} from '@components/star3D/assets';
 
-export type Star3DMotion = Required<Pick<StarOptions, 'autoplay' | 'interactive' | 'reducedMotion'>>;
+export type Look = {theme: StarTheme, background: string};
 
-/**
- * What the star does at an animation level: nothing at 0 (the poster stands instead), a star at rest at 1 that only
- * fades in, idle turns, glints and drags at 2. The OS reduce-motion preference reaches it through the level alone
- * (`liteMode` takes it under the a11y layer), never through the package's own media query.
- */
-export function getStar3DMotion(level: AnimationLevel): Star3DMotion {
-  if(!level) {
-    return;
-  }
-
-  const full = level === 2;
-  return {autoplay: full, interactive: full, reducedMotion: false};
+export function getStar3DMotion(level: AnimationLevel) {
+  if(level) return {interactive: level === 2};
 }
 
-/**
- * The look for the colour painted behind the star — light or dark by its luminance, the way the package decides it —
- * or, with no opaque colour found, the theme's page colour
- */
 export function getStar3DLook(background: string | undefined, isNight: boolean): Look {
-  return resolveLook(undefined, background || PAGE_COLORS[isNight ? 'dark' : 'light']);
+  const channels = background?.match(/[\d.]+/g);
+  if(!channels || channels.length < 3) {
+    return isNight ? {theme: 'dark', background: '#212121'} : {theme: 'light', background: '#ffffff'};
+  }
+  const rgb = channels.slice(0, 3).map((value) => Math.round(+value)) as ColorRgb;
+  return {theme: relativeLuminance(rgb) > LIGHT_LUMINANCE ? 'light' : 'dark', background: rgbaToHexa(rgb)};
 }
 
 /**

@@ -7,12 +7,10 @@ import rootScope from '@lib/rootScope';
 import {onAppWindowChange, requestAppWindowFrame} from '@helpers/appWindow';
 import {useObserveResize} from '@hooks/useObserveResize';
 import useAnimationPlaying from '@hooks/useAnimationPlaying';
-import {useIsCleaned} from '@hooks/useIsCleaned';
 import {computeFinalBackgroundColor} from '@components/messageSpoilerOverlay/utils';
-import {createStar, isSupported, type Star, type StarKind} from '@vendor/telegram-3d-star/src/index';
-import type {Look} from '@vendor/telegram-3d-star/src/options';
-import {getStar3DFieldWidth, getStar3DLook, getStar3DMotion} from '@components/star3D/policy';
-import {getStar3DPoster, loadStar3DAssets} from '@components/star3D/assets';
+import {mountStar} from '@components/star3D/renderer';
+import {getStar3DFieldWidth, getStar3DLook, getStar3DMotion, type Look} from '@components/star3D/policy';
+import {getStar3DPoster, type StarKind} from '@components/star3D/assets';
 import styles from '@components/star3D/star3D.module.scss';
 
 /**
@@ -31,7 +29,7 @@ function findClip(element: HTMLElement): HTMLElement {
 
 /**
  * The 3D star of Telegram Premium or Telegram Stars, decorative. Takes a `size` px box in the flow and draws the star
- * that big, turning in a box half as large again around it; a poster stands instead with animations off or no WebGL.
+ * that big, turning in a box half as large again around it; a poster stands instead with animations off or no canvas.
  * The live star has its particle field behind it: as wide as the box that clips it, twice the star's size tall,
  * centred on it and fading out below; it adds nothing to the flow and takes no input.
  */
@@ -49,7 +47,7 @@ export default function Star3D(props: {
     equals: (a, b) => a?.theme === b?.theme && a?.background === b?.background
   });
   const [failed, setFailed] = createSignal(false);
-  const [star, setStar] = createSignal<Star>();
+  const [star, setStar] = createSignal<ReturnType<typeof mountStar>>();
   const [canvas, setCanvas] = createSignal<HTMLCanvasElement>();
   const [field, setField] = createSignal<HTMLCanvasElement>();
   // * the intersector's word: in sight and not under another popup
@@ -58,9 +56,9 @@ export default function Star3D(props: {
   const [ownerDocument, setOwnerDocument] = createSignal<Document>();
 
   const motion = createMemo(() => getStar3DMotion(liteMode.getAnimationLevel()), undefined, {
-    equals: (a, b) => a?.autoplay === b?.autoplay && a?.interactive === b?.interactive
+    equals: (a, b) => a?.interactive === b?.interactive
   });
-  const live = createMemo(() => !!motion() && !failed() && isSupported());
+  const live = createMemo(() => !!motion() && !failed());
   // * a new colour behind it is a new look for the same star, not a new star
   const hasLook = createMemo(() => !!look());
 
@@ -107,17 +105,10 @@ export default function Star3D(props: {
     if(untrack(look)) readLook();
   });
 
-  // * the assets start loading as it is built, before it is laid out
-  createEffect(() => {
-    if(live()) loadStar3DAssets().catch(() => {});
-  });
-
-  // * the package takes its motion once: a new level is a new star, on a new canvas
-  // * the package binds to the window of its canvas at creation: another document is a new star as well
+  // The canvases and frame callbacks must belong to the same document after a PiP move.
   createEffect(on([live, motion, hasLook, ownerDocument], ([live, motion, hasLook, ownerDocument]) => {
     if(!live || !hasLook || !ownerDocument) return;
 
-    const isCleaned = useIsCleaned();
     const element = ownerDocument.createElement('canvas');
     element.classList.add(styles.canvas);
     if(motion.interactive) element.classList.add(styles.interactive);
@@ -126,55 +117,29 @@ export default function Star3D(props: {
     const particles = ownerDocument.createElement('canvas');
     particles.classList.add(styles.field);
     particles.setAttribute('aria-hidden', 'true');
+    const created = mountStar(element, particles, motion.interactive);
+    if(!created) {
+      setFailed(true);
+      return;
+    }
     setField(particles);
     setCanvas(element);
-
-    let created: Star;
-    const {theme, background} = untrack(look);
-    loadStar3DAssets()
-    .then((assets) => isCleaned() ? undefined : createStar(element, {
-      kind: untrack(() => props.kind),
-      theme,
-      background,
-      assets,
-      particles,
-      ...motion
-    }))
-    .then((star) => {
-      if(!star) return;
-      if(isCleaned()) {
-        star.destroy();
-        return;
-      }
-
-      created = star;
-      setStar(star);
-    }, () => {
-      if(!isCleaned()) setFailed(true);
-    });
+    setStar(created);
 
     onCleanup(() => {
       setStar(undefined);
       setCanvas(undefined);
       setField(undefined);
-      created?.destroy();
+      created.destroy();
     });
   }));
 
   createEffect(() => {
-    const l = look(), s = star();
-    if(s && l) s.setTheme(l.theme, l.background);
+    star()?.setAppearance(props.kind, look().theme);
   });
 
   createEffect(() => {
-    star()?.setKind(props.kind);
-  });
-
-  createEffect(() => {
-    const s = star();
-    if(!s) return;
-    if(playing() && props.active !== false) s.resume();
-    else s.pause();
+    star()?.play(playing() && props.active !== false);
   });
 
   // * held still as other animations are: out of sight, the window idle, under a popup opened over its own
@@ -222,8 +187,7 @@ export default function Star3D(props: {
       <Show when={poster()} fallback={<>{field()}{canvas()}</>}>
         <img
           class={styles.canvas}
-          src={poster().src}
-          srcset={poster().srcset}
+          src={poster()}
           alt=""
           draggable={false}
         />

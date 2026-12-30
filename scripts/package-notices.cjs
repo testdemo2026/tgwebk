@@ -10,7 +10,6 @@ const texts = [
   'src/vendor/opus-dred/LICENSE',
   'src/vendor/rnnoise/LICENSE',
   'src/vendor/solid/LICENSE',
-  'src/vendor/telegram-3d-star/LICENSE',
   'src/vendor/tlottie/LICENSE',
   'src/vendor/widget-sandbox-quickjs/LICENSE.quickjs-emscripten',
   'src/vendor/widget-sandbox/THIRD_PARTY_NOTICES.md'

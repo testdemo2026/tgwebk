@@ -4,11 +4,13 @@
 
 ## 版本兼容性
 
-[telegram-3d-star 1.1.0](src/vendor/telegram-3d-star/package.json) 声明 [GPL-2.0-only](src/vendor/telegram-3d-star/LICENSE)，来源见[组件说明](src/vendor/telegram-3d-star/UPSTREAM.md)。0.2.29 的 Windows 和 Android 前端都打入了该组件。根据 [GNU 关于 GPL 版本兼容性的说明](https://www.gnu.org/licenses/quick-guide-gplv3.html)，仅限 GPLv2 的代码与仅限 GPLv3 的代码不能直接按同一许可合并分发。项目尚未核实有额外授权。继续分发合并版本前应取得兼容授权或替换该组件。保留两份许可证不改变各自的授权范围。
+0.2.30 已移除旧版 3D 星形组件及其模型、纹理和静态图。新的[星形绘制与交互代码](https://github.com/testdemo2026/tgwebk/tree/desktop-v0.2.30/src/components/star3D)随主项目按 GPL-3.0-only 分发。
 
-## 0.2.29 发行内容
+0.2.29 使用了授权不同的组件。其[历史许可说明](https://github.com/testdemo2026/tgwebk/blob/c294a0338fa571d29e0f2fe5555b9b14056e5fab/THIRD_PARTY_NOTICES.md)仍适用于原有安装包。建议使用 0.2.30 或更新版本。
 
-[源码与构建说明](https://github.com/testdemo2026/tgwebk/tree/desktop-v0.2.29) · [Windows 打包](https://github.com/testdemo2026/tgwebk/blob/desktop-v0.2.29/desktop/MAINTENANCE.md) · [Android 构建](https://github.com/testdemo2026/tgwebk/blob/desktop-v0.2.29/android/README.md)
+## 0.2.30 发行内容
+
+[源码与构建说明](https://github.com/testdemo2026/tgwebk/tree/desktop-v0.2.30) · [Windows 打包](https://github.com/testdemo2026/tgwebk/blob/desktop-v0.2.30/desktop/MAINTENANCE.md) · [Android 构建](https://github.com/testdemo2026/tgwebk/blob/desktop-v0.2.30/android/README.md)
 
 | 组件 | 来源与声明 |
 | --- | --- |

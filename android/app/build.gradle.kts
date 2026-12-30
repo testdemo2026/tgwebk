@@ -11,8 +11,8 @@ android {
         applicationId = "org.tweb.android"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.29"
+        versionCode = 4
+        versionName = "0.2.30"
 
         // Includes native yt-dlp + Python + FFmpeg + QuickJS binaries from youtubedl-android.
         vectorDrawables.useSupportLibrary = true

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="downloads" path="Downloads/" />
+    <files-path name="cache_telegram" path="Cache/Telegram/" />
+    <files-path name="transfers" path="Transfers/" />
+    <cache-path name="temp_cache" path="." />
+    <external-files-path name="ext_downloads" path="Download/" />
+</paths>

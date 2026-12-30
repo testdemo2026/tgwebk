@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">tgwebk</string>
+    <string name="transfer_channel_name">传输服务</string>
+    <string name="transfer_channel_desc">用于保持 Telegram 与光鸭云盘高速下载、上传及双向转存任务在后台运行</string>
+    <string name="transfer_running_title">正在后台传输</string>
+    <string name="transfer_running_text">有活动中的下载或转存任务</string>
+</resources>

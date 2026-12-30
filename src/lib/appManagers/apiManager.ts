@@ -1,0 +1,1264 @@
+/*
+ * Originally from:
+ * https://github.com/zhukov/webogram
+ * Copyright (C) 2014 Igor Zhukov <igor.beatle@gmail.com>
+ * https://github.com/zhukov/webogram/blob/master/LICENSE
+ */
+
+import clamp from '@helpers/number/clamp';
+import type {UserAuth} from '@appManagers/constants';
+import type {DcAuthKey, DcId, DcServerSalt, InvokeApiOptions, TrueDcId} from '@types';
+import type {MethodDeclMap} from '@layer';
+import type TcpObfuscated from '@lib/mtproto/transports/tcpObfuscated';
+import sessionStorage from '@lib/sessionStorage';
+import MTPNetworker, {MTMessage} from '@lib/mtproto/networker';
+import {ConnectionType, constructTelegramWebSocketUrl, DcConfigurator, TransportType} from '@lib/mtproto/dcConfigurator';
+import isValidDcId from '@lib/mtproto/isValidDcId';
+import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
+import App from '@config/app';
+import {MOUNT_CLASS_TO} from '@config/debug';
+import {IDB} from '@lib/files/idb';
+import ctx from '@environment/ctx';
+import noop from '@helpers/noop';
+import Modes from '@config/modes';
+import bytesFromHex from '@helpers/bytes/bytesFromHex';
+import bytesToHex from '@helpers/bytes/bytesToHex';
+import isObject from '@helpers/object/isObject';
+import pause from '@helpers/schedulers/pause';
+import withTimeout from '@helpers/schedulers/withTimeout';
+import forgetSettledRequest from '@helpers/forgetSettledRequest';
+import getAuthKeyFingerprint from '@lib/accounts/authKeyFingerprint';
+import ApiManagerMethods from '@appManagers/apiManagerMethods';
+import {getEnvironment} from '@environment/utils';
+import tsNow from '@helpers/tsNow';
+import transportController from '@lib/mtproto/transports/controller';
+import MTTransport from '@lib/mtproto/transports/transport';
+import AccountController from '@lib/accounts/accountController';
+import {AppStoragesManager} from '@appManagers/appStoragesManager';
+import commonStateStorage from '@lib/commonStateStorage';
+import CacheStorageController from '@lib/files/cacheStorage';
+import {AccountSessionData, ActiveAccountNumber} from '@lib/accounts/types';
+import makeError from '@helpers/makeError';
+import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
+import {getCommonDatabaseState} from '@config/databases/state';
+import {saveEncryptionKeyForHandoff} from '@lib/passcode/keyHandoff';
+import {isStoppedByPasscodeChange, whilePasscodeStays, whileShiftingSlots} from '@config/broadcastChannel';
+import {ACCOUNT_NUMBERS} from '@lib/accounts/constants';
+import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {MTAuthKey} from '@lib/mtproto/authKey';
+import TempAuthKeys, {StoredTempAuthKey} from '@lib/mtproto/tempAuthKeys';
+/**
+ * To not be used in an ApiManager instance as there is no account number attached to it
+ */
+import globalRootScope from '@lib/rootScope';
+import RepayRequestHandler from '@appManagers/utils/repayRequestHandler';
+
+const PREMIUM_FILE_NETWORKERS_COUNT = 6;
+const REGULAR_FILE_NETWORKERS_COUNT = 3;
+const DESTROY_NETWORKERS = true;
+// * how long the server is given to say whether it knows a permanent key
+const CHECK_PERM_AUTH_KEY_TIMEOUT = 30000;
+
+/** Where an account's data keeps a DC's permanent auth key and its server salt */
+function getPermAuthKeyFields(dcId: DcId) {
+  const ak: DcAuthKey = `dc${dcId}_auth_key` as any;
+  const ss: DcServerSalt = `dc${dcId}_server_salt` as any;
+  return {ak, ss};
+}
+
+/** The account's data that keeps a permanent auth key made for a DC */
+function makePermAuthKeyData(dcId: DcId, permanent: {authKey?: MTAuthKey, serverSalt?: Uint8Array}) {
+  const {ak, ss} = getPermAuthKeyFields(dcId);
+  return {
+    [ak]: bytesToHex(permanent.authKey.key),
+    [ss]: bytesToHex(permanent.serverSalt)
+  };
+}
+
+export class ApiManager extends ApiManagerMethods {
+  // * every account has a TimeManager of its own, and each takes the offset the device's clock was last found at
+  private fillTimeManagerOffsetPromise: Promise<void>;
+
+  /**
+   * The offset the device kept, put into the account's TimeManager once: before its first connection, and before a
+   * tab is told what the server's clock is (`getServerTimeOffset`)
+   */
+  private fillTimeManagerOffset() {
+    if(this.fillTimeManagerOffsetPromise) {
+      return this.fillTimeManagerOffsetPromise;
+    }
+
+    // * the tabs keep a copy (@stores/serverTime), and may have asked before it was known
+    const reportTimeOffset = (timeOffset: number) => this.rootScope.dispatchEvent('server_time_offset', timeOffset);
+    this.timeManager.onTimeOffsetChange = (timeOffset) => {
+      sessionStorage.set({
+        server_time_offset: timeOffset
+      });
+      reportTimeOffset(timeOffset);
+    };
+
+    return this.fillTimeManagerOffsetPromise = sessionStorage.get('server_time_offset').then((timeOffset) => {
+      if(timeOffset) {
+        this.timeManager.timeOffset = timeOffset;
+        reportTimeOffset(timeOffset);
+      }
+    }, () => {});
+  }
+
+  /**
+   * The server's clock less this device's, in seconds, for a tab: once the offset the device kept is in (a worker that
+   * has not connected yet would otherwise answer with none)
+   */
+  public async getServerTimeOffset() {
+    await this.fillTimeManagerOffset();
+    return this.timeManager.getServerTimeOffset();
+  }
+
+  private cachedNetworkers: {
+    [transportType in TransportType]: {
+      [connectionType in ConnectionType]: {
+        [dcId: DcId]: MTPNetworker[]
+      }
+    }
+  };
+
+  private gettingNetworkers: {[dcIdAndType: string]: Promise<MTPNetworker>};
+  // * Perfect Forward Secrecy: temporary keys per DC, and per its media cluster
+  private tempAuthKeys: {[dcIdAndCluster: string]: TempAuthKeys};
+  // * one check of a DC's permanent key at a time: both of its clusters bind to it
+  private checkingPermAuthKeys: Map<DcId, Promise<void>>;
+  // * the permanent keys made anew for those the server had forgotten
+  private permAuthKeysMadeAnew: Map<DcId, MTAuthKey>;
+  // * the permanent key this worker talks to each DC over: the one the account's slot had when it first connected there,
+  // * or one made here. The account's session is its own DC's (`holdsSession`)
+  private permAuthKeysInUse: Map<DcId, string>;
+  // * the DCs it has connected to over another key than that one as well: its slot held another account's by then
+  private otherPermAuthKeysUsed: Set<DcId>;
+  // * the keys made here as the account signed out: never written to its slot
+  private unsavedPermAuthKeys: Set<string>;
+  private droppedTempAuthKeys: boolean;
+  private baseDcId: DcId;
+
+  private afterMessageTempIds: {
+    [tempId: string]: {
+      messageId: string,
+      promise: Promise<any>
+    }
+  };
+
+  private transportType: TransportType;
+
+  private loggingOut: boolean;
+  // * the slot's record the sign-out took for this worker's: its requests go with these keys and no others, whatever the
+  // * slot holds by the time they connect. None when it was not this worker's: nothing goes to the server then
+  private signingOutAs: AccountSessionData;
+
+  constructor() {
+    super();
+    this.name = 'API';
+
+    this.cachedNetworkers = {} as any;
+    this.gettingNetworkers = {};
+    this.tempAuthKeys = {};
+    this.checkingPermAuthKeys = new Map();
+    this.permAuthKeysMadeAnew = new Map();
+    this.permAuthKeysInUse = new Map();
+    this.otherPermAuthKeysUsed = new Set();
+    this.unsavedPermAuthKeys = new Set();
+    this.baseDcId = 0;
+    this.afterMessageTempIds = {};
+
+    this.transportType = Modes.transport;
+
+    // * Make sure that the used autologin_token is no more than 10000 seconds old
+    // * https://core.telegram.org/api/url-authorization
+    const REFRESH_CONFIG_INTERVAL = (10000 - 30) * 1000;
+    setInterval(() => {
+      this.getConfig(true);
+    }, REFRESH_CONFIG_INTERVAL);
+  }
+
+  protected after() {
+    const result = super.after();
+
+    if(import.meta.env.VITE_MTPROTO_AUTO && Modes.multipleTransports) {
+      transportController.addEventListener('transport', (transportType) => {
+        this.changeTransportType(transportType);
+      });
+    }
+
+    this.apiUpdatesManager.addMultipleEventsListeners({
+      updateConfig: () => {
+        this.getConfig(true);
+        this.getAppConfig(true);
+      }
+    });
+
+    this.rootScope.addEventListener('user_auth', () => {
+      if(this.config) { // refresh configs if had a config during authorization
+        this.apiUpdatesManager.processLocalUpdate({_: 'updateConfig'});
+      }
+    });
+
+    this.rootScope.addEventListener('premium_toggle', (isPremium) => {
+      this.iterateNetworkers(({networker, connectionType, dcId, transportType}) => {
+        if(connectionType === 'client' || transportType !== 'websocket') {
+          return;
+        }
+
+        const transport = networker.transport as TcpObfuscated;
+        if(!transport) {
+          this.log.error('wow what, no transport?', networker);
+          return;
+        }
+
+        // * the list a networker is in is the transport the account is on, not necessarily its own: Safari's uploads go
+        // * over HTTP (VITE_MTPROTO_HTTP_UPLOAD), which has no socket address to move
+        if(!transport.changeUrl) {
+          return;
+        }
+
+        // * one waiting to connect again too: on the old address it would be turned away once Premium is over
+        // * (MTPROTO_CLUSTER_INVALID), and asked again for good
+        const url = constructTelegramWebSocketUrl(dcId, connectionType, isPremium);
+        transport.changeUrl(url);
+      });
+    });
+
+    return result;
+  }
+
+  private getTransportType(connectionType: ConnectionType) {
+    let transportType: TransportType;
+    if(import.meta.env.VITE_MTPROTO_HTTP_UPLOAD) {
+      transportType = connectionType === 'upload' && getEnvironment().IS_SAFARI ? 'https' : 'websocket';
+      // const transportType: TransportType = connectionType !== 'client' ? 'https' : 'websocket';
+    } else {
+      transportType = this.transportType;
+    }
+
+    return transportType;
+  }
+
+  // * Sums every live networker of this account; the file DCs are where the big bodies sit.
+  public getMemoryStats() {
+    const total = {
+      networkers: 0,
+      sentMessages: 0,
+      sentMessageBodyBytes: 0,
+      pendingMessages: 0,
+      pendingAcks: 0,
+      sentResendReq: 0,
+      lastServerMessages: 0
+    };
+
+    this.iterateNetworkers(({networker}) => {
+      ++total.networkers;
+      const stats = networker.getMemoryStats();
+      for(const key in stats) {
+        total[key as keyof typeof stats] += stats[key as keyof typeof stats];
+      }
+    });
+
+    return total;
+  }
+
+  private iterateNetworkers(callback: (o: {networker: MTPNetworker, dcId: DcId, connectionType: ConnectionType, transportType: TransportType, index: number, array: MTPNetworker[]}) => void) {
+    for(const transportType in this.cachedNetworkers) {
+      const connections = this.cachedNetworkers[transportType as TransportType];
+      for(const connectionType in connections) {
+        const dcs = connections[connectionType as ConnectionType];
+        for(const dcId in dcs) {
+          const networkers = dcs[dcId as any as DcId];
+          networkers.forEach((networker, idx, arr) => {
+            callback({
+              networker,
+              dcId: +dcId as DcId,
+              connectionType: connectionType as ConnectionType,
+              transportType: transportType as TransportType,
+              index: idx,
+              array: arr
+            });
+          });
+        }
+      }
+    }
+  }
+
+  private chooseServer(dcId: DcId, connectionType: ConnectionType, transportType: TransportType, reuse = connectionType === 'client') {
+    return this.dcConfigurator.chooseServer(dcId, connectionType, transportType, reuse, this.rootScope.premium);
+  }
+
+  public changeTransportType(transportType: TransportType) {
+    const oldTransportType = this.transportType;
+    if(oldTransportType === transportType) {
+      return;
+    }
+
+    this.log('changing transport from', oldTransportType, 'to', transportType);
+
+    const oldObject = this.cachedNetworkers[oldTransportType];
+    const newObject = this.cachedNetworkers[transportType];
+    this.cachedNetworkers[transportType] = oldObject;
+    this.cachedNetworkers[oldTransportType] = newObject;
+
+    this.transportType = transportType;
+
+    for(const oldGetKey in this.gettingNetworkers) {
+      const promise = this.gettingNetworkers[oldGetKey];
+      delete this.gettingNetworkers[oldGetKey];
+
+      const newGetKey = oldGetKey.replace(oldTransportType, transportType);
+      this.gettingNetworkers[newGetKey] = promise;
+
+      this.log('changed networker getKey from', oldGetKey, 'to', newGetKey)
+    }
+
+    this.iterateNetworkers((info) => {
+      const transportType = this.getTransportType(info.connectionType);
+      const transport = this.chooseServer(info.dcId, info.connectionType, transportType);
+      this.changeNetworkerTransport(info.networker, transport);
+    });
+  }
+
+  public async getBaseDcId() {
+    if(this.baseDcId) {
+      return this.baseDcId as TrueDcId;
+    }
+
+    const accountData = await AccountController.get(this.getAccountNumber());
+    const baseDcId = accountData.dcId || accountData.sign_in_dc_id;
+    if(!this.baseDcId) {
+      // * a DC no client connects to, kept before setBaseDcId refused one, gives way to the default: the slot's
+      // * requests went nowhere until site data was cleared
+      if(!isValidDcId(baseDcId, Modes.test)) {
+        this.setBaseDcId(App.baseDcId);
+      } else {
+        this.baseDcId = baseDcId;
+      }
+    }
+
+    return this.baseDcId as TrueDcId;
+  }
+
+  public async setUserAuth(userAuth: UserAuth | UserId) {
+    if(typeof(userAuth) === 'string' || typeof(userAuth) === 'number') {
+      userAuth = {dcID: 0, date: tsNow(true), id: userAuth.toPeerId(false)};
+    }
+
+    this.rootScope.dispatchEvent('user_auth', userAuth);
+
+    if(!userAuth.dcID) {
+      const baseDcId = await this.getBaseDcId();
+      userAuth.dcID = baseDcId;
+    }
+
+    // * a sign-in is over once the account is recorded: a tab that switches to it right after reads it
+    await AccountController.update(this.getAccountNumber(), {
+      date: (userAuth as UserAuth).date,
+      userId: (userAuth as UserAuth).id,
+      dcId: (userAuth as UserAuth).dcID as TrueDcId,
+      sign_in_dc_id: undefined
+    });
+
+    this.appAccountManager.saveSessionUser();
+  }
+
+  /** false for a DC the client does not connect to: the base stays where it is, and nothing of it is kept */
+  public setBaseDcId(dcId: DcId) {
+    if(!isValidDcId(dcId, Modes.test)) {
+      this.log.error('invalid base dc:', dcId);
+      return false;
+    }
+
+    const wasDcId = this.baseDcId;
+    if(wasDcId && wasDcId === dcId) {
+      return true;
+    }
+
+    if(wasDcId) { // if migrated set ondrain
+      this.getNetworker(wasDcId).then((networker) => {
+        this.setOnDrainIfNeeded(networker);
+      });
+    }
+
+    this.baseDcId = dcId;
+
+    // * a slot with a DC is a signed-in account to Web A, which opens it as one: until the sign-in records it
+    // * (setUserAuth), the DC is kept apart, for a sign-in that goes on after a reload
+    AccountController.update(this.getAccountNumber(), (data) => {
+      const dcId = this.baseDcId as TrueDcId;
+      if(data.userId) {
+        return data.dcId === dcId ? undefined : {dcId};
+      }
+
+      return data.sign_in_dc_id === dcId ? undefined : {sign_in_dc_id: dcId};
+    });
+
+    return true;
+  }
+
+  /**
+   * Whether the account's slot, as `data` has it, still holds the session this worker acts for: its user, and the key of
+   * its own DC this worker talks over. Web A signs accounts in and out of the same slots, and a worker of another
+   * build, or of a tab without a SharedWorker, lives on meanwhile: the account Web A has put there since (another user,
+   * or the same one signed in anew) is not this worker's to sign out. `exactly`: by the key too - one not connected yet
+   * knows its user only
+   */
+  private holdsSession(data: AccountSessionData, exactly?: boolean) {
+    // * a user's peer id is the user's id
+    if((data.userId || undefined) !== (this.rootScope.myId || undefined)) {
+      return false;
+    }
+
+    const permAuthKeyHex = this.baseDcId ? this.permAuthKeysInUse.get(this.baseDcId) : undefined;
+    if(!permAuthKeyHex) {
+      return !exactly;
+    }
+
+    // * a key made as the account signed out never reached its slot: its own slot is the one with no key there
+    const slotKeyHex = data[getPermAuthKeyFields(this.baseDcId).ak];
+    return slotKeyHex === permAuthKeyHex || (!exactly && !slotKeyHex && this.unsavedPermAuthKeys.has(permAuthKeyHex));
+  }
+
+  public async logOut(migrateAccountTo?: ActiveAccountNumber) {
+    if(this.loggingOut) {
+      return;
+    }
+
+    this.loggingOut = true;
+
+    const accountNumber = this.getAccountNumber();
+    // * what is on its way to the slot lands first: a sign-in dropped as a second one of its account is recorded as it
+    // * is announced
+    await AccountController.whenUpdated(accountNumber);
+    // * this worker's session is in its slot, or - by its key - in the one another sign-out has moved it into since
+    const slots = [accountNumber, ...ACCOUNT_NUMBERS.filter((slot) => slot !== accountNumber)];
+    // * nothing goes to the server with the keys of an account that is not this worker's
+    for(const slot of slots) {
+      const accountData = await AccountController.get(slot, true, true);
+      if(this.holdsSession(accountData, slot !== accountNumber)) {
+        this.signingOutAs = accountData;
+        break;
+      }
+    }
+
+    const logoutPromises: Promise<any>[] = [];
+
+    for(let dcId = 1; dcId <= 5; dcId++) {
+      const authKeyHex = this.signingOutAs?.[`dc${dcId as TrueDcId}_auth_key`];
+      if(!authKeyHex) {
+        continue;
+      }
+
+      // * over the session's own key only: a connection the worker opened while its slot held another account's key
+      // * talks over that one, and the sign-out does not go there
+      logoutPromises.push(this.getNetworker(dcId).then(() => {
+        if(this.permAuthKeysInUse.get(dcId) === authKeyHex && !this.otherPermAuthKeysUsed.has(dcId)) {
+          return this.invokeApi('auth.logOut', {}, {dcId, ignoreErrors: true});
+        }
+      }, noop));
+    }
+
+    let wasCleared = false; // Prevent double logout 2 accounts in a row
+    const clear = async() => {
+      if(wasCleared) return;
+      wasCleared = true;
+
+      // * a write still on its way would bring the data back after it is gone
+      await AccountController.whenUpdated(accountNumber);
+
+      let signedOutOf: ActiveAccountNumber, userId: UserId, walletToWipe: 'own' | 'all', walletWiped: 'own' | 'all';
+      let handOff: boolean;
+      const wipeWallet = (which: 'own' | 'all') => {
+        walletWiped ??= which;
+        return import('@lib/wallet/vault').then(({default: WalletVault}): Promise<unknown> => {
+          return which === 'all' ? WalletVault.wipeAll() : new WalletVault(userId).wipe();
+        }).catch(noop);
+      };
+
+      // * the wallet's keys go first, as on master: the worker may be let go of as soon as the slot is gone (a change of
+      // * the passcode elsewhere restarts its tabs), and nothing would wipe them then. And before the slots' lock: the
+      // * wallet's storage has a lock of its own, which a change of the passcode holds as it waits for the passcode's -
+      // * and so for every sign-out holding the slots. They go with this worker's session as it is found now; all of
+      // * them with the last account
+      for(const slot of slots) {
+        const accountData = await AccountController.get(slot, true, true);
+        if(!this.holdsSession(accountData, slot !== accountNumber)) {
+          continue;
+        }
+
+        userId = accountData.userId;
+        const accounts = await AccountController.getAccounts(true);
+        // * as the last one: none other is signed in, and the session is still where it was found
+        if(slot === 1 && !migrateAccountTo && accounts.every(([other, data]) => other === 1 && this.holdsSession(data))) {
+          await wipeWallet('all');
+        } else if(userId && !await AccountController.findOtherSlotOf(slot, userId, true)) {
+          await wipeWallet('own');
+        }
+
+        break;
+      }
+
+      // * the slot goes only while it holds this worker's session, read and removed at once, and no slot moves meanwhile:
+      // * Web A may have put another account into it, or another sign-out moved this one into the slot before. Else
+      // * nothing is touched - no slot, nothing kept of them
+      const signOutOfSlot = async() => {
+        for(const slot of slots) {
+          const removed = await AccountController.removeIf(slot, (data) => {
+            userId = data.userId;
+            return this.holdsSession(data, slot !== accountNumber);
+          });
+
+          if(removed) {
+            signedOutOf = slot;
+            break;
+          }
+        }
+
+        if(!signedOutOf) {
+          return 'slotsStay';
+        }
+
+        // * the wallet key never outlives the account on this device — nor goes before it: a slot signed out while
+        // * another one still holds the account (a second sign-in to it, dropped by appManagersManager) leaves it here
+        if(userId && !await AccountController.findOtherSlotOf(signedOutOf, userId, true)) {
+          walletToWipe = 'own';
+        }
+
+        if(!await AccountController.getTotalAccounts(true) && signedOutOf === 1 && !migrateAccountTo) {
+          await Promise.all([
+            (async() => {
+              const keys: Parameters<typeof sessionStorage['delete']>[0][] = [
+                'dc',
+                'server_time_offset',
+                'xt_instance',
+                'user_auth',
+                // 'state_id',
+                'k_build',
+                'auth_key_fingerprint'
+              ];
+              for(let i = 1; i <= 5; ++i) {
+                keys.push(`dc${i as TrueDcId}_server_salt`);
+                keys.push(`dc${i as TrueDcId}_auth_key`);
+                keys.push(`dc${i as TrueDcId}_hash`); // only for WebA
+              }
+
+              return Promise.all(keys.map((key) => sessionStorage.delete(key)));
+            })(),
+            AppStoragesManager.clearAllStoresForAccount(1),
+            AppStoragesManager.clearSessionStores(),
+            commonStateStorage.clear(),
+            EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clear(),
+            CacheStorageController.deleteAllStorages()
+          ]);
+
+          // * the wallet's storage key too: kept under the passcode, which goes with the last account, it would lock
+          // * out whoever signs in next
+          walletToWipe = 'all';
+          return 'wiped';
+        }
+
+        await AccountController.shiftAccounts(signedOutOf);
+        await AppStoragesManager.shiftStorages(signedOutOf);
+        return 'shifted';
+      };
+
+      const outcome = await whileShiftingSlots(async() => {
+        const outcome = await signOutOfSlot();
+        // * whether the passcode is on is read while it stays: a change of it elsewhere, once the slots are let go,
+        // * stops this worker's reads for good - and the tabs are still told where the accounts went
+        handOff = outcome !== 'wiped' && await DeferredIsUsingPasscode.isUsingPasscode();
+        return outcome;
+      }).catch((error) => {
+        // * another worker's change of the passcode has stopped this one: its tabs start it again, and the server's
+        // * refusal signs the account out then
+        if(isStoppedByPasscodeChange()) return 'stopped' as const;
+        throw error;
+      });
+
+      if(outcome === 'stopped') {
+        return;
+      }
+
+      // * what the slots showed otherwise once they were held (they changed in between), once they are let go. All of
+      // * them again with the last account: a change of the passcode may have sealed the wallets' storage anew meanwhile
+      if(walletToWipe === 'all' || (walletToWipe && walletWiped !== 'all' && walletWiped !== walletToWipe)) {
+        await wipeWallet(walletToWipe);
+      }
+
+      this.baseDcId = undefined;
+      // Keep the screen unlocked even if the user logs out — tab-scoped, never on disk. With the key as it is once a
+      // change of the passcode that waited for the slots is done: one in a tab of this worker replaces it. One elsewhere
+      // stops this worker, whose key is then never read again, and its restart takes the tabs over
+      if(handOff) {
+        await whilePasscodeStays(async() => {
+          if(!isStoppedByPasscodeChange()) {
+            await saveEncryptionKeyForHandoff();
+          }
+        });
+      }
+      IDB.closeDatabases();
+      this.rootScope.dispatchEvent('logging_out', {
+        accountNumber: signedOutOf ?? accountNumber,
+        migrateTo: migrateAccountTo,
+        slotsStay: outcome === 'slotsStay' || undefined
+      });
+    };
+
+    setTimeout(clear, 1e3);
+
+    // return;
+
+    return Promise.all(logoutPromises).catch((error) => {
+      error.handled = true;
+    }).finally(clear)/* .then(() => {
+      location.pathname = '/';
+    }) */;
+  }
+
+  public static async forceLogOutAll() {
+    const clearAllStoresPromises = ([1, 2, 3, 4] as ActiveAccountNumber[])
+    .map(accountNumber => AppStoragesManager.clearAllStoresForAccount(accountNumber));
+
+    await Promise.all([
+      // * no wallet key outlives the accounts on this device (the per-account logout wipes its own)
+      import('@lib/wallet/vault').then(({default: WalletVault}) => WalletVault.wipeAll()).catch(noop),
+      sessionStorage.localStorageProxy('clear'),
+      commonStateStorage.clear(),
+      EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clear(),
+      ...clearAllStoresPromises,
+      CacheStorageController.deleteAllStorages()
+    ]);
+
+    IDB.closeDatabases();
+    globalRootScope.dispatchEvent('logging_out', {});
+  }
+
+  private generateNetworkerGetKey(dcId: DcId, transportType: TransportType, connectionType: ConnectionType) {
+    return [dcId, transportType, connectionType].join('-');
+  }
+
+  public getAuthKeyFromHex(authKeyHex: string) {
+    return MTAuthKey.fromKey(bytesFromHex(authKeyHex));
+  }
+
+  public getNetworker(dcId: DcId, options: InvokeApiOptions = {}): Promise<MTPNetworker> {
+    const connectionType: ConnectionType = options.fileDownload ? 'download' : (options.fileUpload ? 'upload' : 'client');
+    // const connectionType: ConnectionType = 'client';
+
+    const transportType = this.getTransportType(connectionType);
+    if(!this.cachedNetworkers[transportType]) {
+      this.cachedNetworkers[transportType] = {
+        client: {},
+        download: {},
+        upload: {}
+      };
+    }
+
+    const cache = this.cachedNetworkers[transportType][connectionType];
+    if(!(dcId in cache)) {
+      cache[dcId] = [];
+    }
+
+    const networkers = cache[dcId];
+    let readyFileNetworker: MTPNetworker;
+    const maxNetworkers = connectionType === 'client' || transportType === 'https' ?
+      1 :
+      options.fileUpload && options.uploadPool ? clamp(options.uploadPool, 1, 8) :
+      options.fileDownload && options.downloadPool ?
+        clamp(options.downloadPool, 1, 16) :
+        (this.rootScope.premium ? PREMIUM_FILE_NETWORKERS_COUNT : REGULAR_FILE_NETWORKERS_COUNT);
+    if(networkers.length) {
+      let networker = networkers[0];
+      if(maxNetworkers > 1) {
+        let onlineRequests = Infinity, onlineNetworker: MTPNetworker;
+        let minRequests = Infinity, minNetworker: MTPNetworker;
+        for(let i = 0; i < Math.min(maxNetworkers, networkers.length); ++i) {
+          const networker = networkers[i];
+          const {activeRequests, isOnline} = networker;
+          if(activeRequests < onlineRequests && isOnline) {
+            onlineRequests = activeRequests;
+            onlineNetworker = networker;
+          }
+
+          if(activeRequests < minRequests) {
+            minRequests = activeRequests;
+            minNetworker = networker;
+          }
+        }
+
+        if(networkers.length < maxNetworkers && onlineRequests) { // * if all instances are busy and can create a new one
+          // An ordered transfer stalls behind even one part sent to a socket
+          // still connecting. Grow the pool in the background and use a live
+          // connection for this part. Keep at most one idle socket warming up.
+          if(onlineNetworker && (options.uploadPool || options.downloadPool)) {
+            if(networkers.some(n => !n.isOnline && !n.activeRequests)) return Promise.resolve(onlineNetworker);
+            readyFileNetworker = onlineNetworker;
+          }
+          networker = undefined;
+        } else if(onlineNetworker) {
+          networker = onlineNetworker;
+        } else { // * if all instances are offline
+          networker = minNetworker;
+        }
+      }
+
+      if(networker) {
+        return Promise.resolve(networker);
+      }
+    }
+
+    let getKey = this.generateNetworkerGetKey(dcId, transportType, connectionType);
+    if(this.gettingNetworkers[getKey]) {
+      return readyFileNetworker ? Promise.resolve(readyFileNetworker) : this.gettingNetworkers[getKey];
+    }
+
+    const {ak, ss} = getPermAuthKeyFields(dcId);
+
+    const fillTimeManagerOffsetPromise = this.fillTimeManagerOffset();
+
+    if(!Modes.pfs) {
+      this.dropTempAuthKeys();
+    }
+
+    let transport = this.chooseServer(dcId, connectionType, transportType);
+    // * a sign-out goes with the keys it took for this worker's, whatever the slot holds by now, and makes none
+    const accountDataPromise = this.loggingOut ?
+      Promise.resolve(this.signingOutAs ?? {} as AccountSessionData) :
+      AccountController.get(this.getAccountNumber());
+    const dialing = this.gettingNetworkers[getKey] = accountDataPromise
+    .then((accountData) => [accountData[ak], accountData[ss]] as const)
+    .then(async([authKeyHex, serverSaltHex]) => {
+      await fillTimeManagerOffsetPromise;
+
+      let networker: MTPNetworker, error: any;
+      let permanent: {authKey?: MTAuthKey, serverSalt?: Uint8Array};
+      let permAuthKeyHex = authKeyHex;
+      if(authKeyHex?.length === 512) {
+        if(serverSaltHex?.length !== 16) {
+          serverSaltHex = 'AAAAAAAAAAAAAAAA';
+        }
+
+        permanent = {
+          authKey: await this.getAuthKeyFromHex(authKeyHex),
+          serverSalt: bytesFromHex(serverSaltHex)
+        };
+      } else if(this.loggingOut) {
+        error = makeError('CANCELED');
+      } else {
+        try { // if no saved state
+          permanent = await this.authorizer.auth(dcId);
+          const data = makePermAuthKeyData(dcId, permanent);
+          permAuthKeyHex = data[ak];
+          // * not into the slot of an account signing out: the slot is let go, or another account's by then
+          const unsaved = (): undefined => void this.unsavedPermAuthKeys.add(data[ak]);
+          if(this.loggingOut) {
+            unsaved();
+          }
+
+          AccountController.update(this.getAccountNumber(), () => this.loggingOut ? unsaved() : data);
+        } catch(_error) {
+          error = _error;
+        }
+      }
+
+      if(!error) {
+        const inUse = this.permAuthKeysInUse.get(dcId);
+        if(inUse === undefined) {
+          this.permAuthKeysInUse.set(dcId, permAuthKeyHex);
+        } else if(inUse !== permAuthKeyHex) {
+          this.otherPermAuthKeysUsed.add(dcId);
+        }
+      }
+
+      if(!error) {
+        // * with PFS the stored key only binds temporary ones, which do all the talking
+        const tempAuthKeys = Modes.pfs ? this.getTempAuthKeys(dcId, connectionType !== 'client', permanent.authKey) : undefined;
+        networker = this.networkerFactory.getNetworker({
+          dcId,
+          permAuthKey: permanent.authKey,
+          authKey: tempAuthKeys ? undefined : permanent.authKey,
+          serverSalt: tempAuthKeys ? undefined : permanent.serverSalt,
+          tempAuthKeys,
+          isFileDownload: connectionType === 'download',
+          isFileUpload: connectionType === 'upload'
+        });
+      }
+
+      // ! cannot get it before this promise because simultaneous changeTransport will change nothing
+      const newTransportType = this.getTransportType(connectionType);
+      if(newTransportType !== transportType) {
+        getKey = this.generateNetworkerGetKey(dcId, newTransportType, connectionType);
+        transport.destroy();
+        DcConfigurator.removeTransport(this.dcConfigurator.chosenServers, transport);
+
+        if(networker) {
+          transport = this.chooseServer(dcId, connectionType, newTransportType);
+        }
+
+        this.log('transport has been changed during authorization from', transportType, 'to', newTransportType);
+      }
+
+      /* networker.onConnectionStatusChange = (online) => {
+        console.log('status:', online);
+      }; */
+
+      delete this.gettingNetworkers[getKey];
+
+      if(error) {
+        this.log('get networker error', error, (error as Error).stack);
+        throw error;
+      }
+
+      this.changeNetworkerTransport(networker, transport);
+      networkers.unshift(networker);
+      this.setOnDrainIfNeeded(networker);
+      return networker;
+    });
+    if(!readyFileNetworker) return dialing;
+    dialing.catch(noop);
+    return Promise.resolve(readyFileNetworker);
+  }
+
+  public getNetworkerVoid(dcId: DcId) {
+    return this.getNetworker(dcId).then(noop, noop);
+  }
+
+  /**
+   * @param media the file connections go to the media cluster of the DC,
+   * which knows nothing of the temporary keys of the main one (-404)
+   */
+  private getTempAuthKeys(dcId: DcId, media: boolean, permAuthKey: MTAuthKey) {
+    const connectionType: ConnectionType = media ? 'download' : 'client';
+    const key = `${dcId}${media ? '-media' : ''}`;
+    return this.tempAuthKeys[key] ??= new TempAuthKeys({
+      permAuthKey,
+      timeManager: this.timeManager,
+      log: this.createLogger(`PFS-${key}`),
+      createTransport: () => this.chooseServer(dcId, connectionType, this.getTransportType(connectionType), false),
+      authTemp: (transport, expiresIn) => this.authorizer.authTemp(dcId, media, transport, expiresIn),
+      createNetworker: (options) => this.networkerFactory.getHelperNetworker({
+        ...options,
+        dcId,
+        serverSalt: options.authKey.serverSalt
+      }),
+      load: async() => (await AccountController.get(this.getAccountNumber())).temp_auth_keys?.[key],
+      store: (stored) => this.storeTempAuthKey(key, stored),
+      checkPermAuthKey: (permAuthKey) => {
+        let promise = this.checkingPermAuthKeys.get(dcId);
+        if(!promise) {
+          this.checkingPermAuthKeys.set(dcId, promise = this.checkPermAuthKey(dcId, permAuthKey));
+          forgetSettledRequest(this.checkingPermAuthKeys, dcId, promise);
+        }
+
+        return promise;
+      }
+    });
+  }
+
+  /**
+   * Every binding to a permanent key the server has forgotten (it drops keys, of a session ended elsewhere among
+   * them) is refused as unreadable, and nothing goes to the DC until it is made anew. The key is asked over itself
+   * first: a binding can be refused for other reasons, and the account's authorization goes with the key. A
+   * forgotten one answers -404 and is made anew - on the account's own DC the next request gets a 401 and the
+   * account is logged out, as tdlib and tdesktop do; on another one the authorization is imported again.
+   */
+  private async checkPermAuthKey(dcId: DcId, permAuthKey: MTAuthKey) {
+    // * made anew meanwhile, by a check of the other cluster - or before this cluster was set up with the key read
+    // * earlier. Only the one made here is handed over: the slot may keep another account's by now
+    const madeAnew = this.permAuthKeysMadeAnew.get(dcId);
+    if(madeAnew && madeAnew !== permAuthKey) {
+      this.setPermAuthKey(dcId, madeAnew);
+      return;
+    }
+
+    if(this.loggingOut || AccountController.shifting) {
+      return;
+    }
+
+    const {ak, ss} = getPermAuthKeyFields(dcId);
+    const accountData = await AccountController.get(this.getAccountNumber());
+    // * not this account's key anymore
+    if(accountData[ak] !== bytesToHex(permAuthKey.key)) {
+      return;
+    }
+
+    const known = deferredPromise<boolean>();
+    const networker = this.networkerFactory.getHelperNetworker({
+      dcId,
+      permAuthKey,
+      authKey: permAuthKey,
+      serverSalt: accountData[ss]?.length === 16 ? bytesFromHex(accountData[ss]) : new Uint8Array(8),
+      onAuthKeyNotFound: () => known.resolve(false)
+    });
+    networker.changeTransport(this.chooseServer(dcId, 'client', this.getTransportType('client'), false));
+    // * any answer, an error too, comes over a key the server knows
+    networker.wrapApiCall('help.getNearestDc').then(() => known.resolve(true), () => known.resolve(true));
+    const isKnown = await withTimeout(known, CHECK_PERM_AUTH_KEY_TIMEOUT).finally(() => networker.destroy());
+    if(isKnown !== false) {
+      return;
+    }
+
+    this.log.warn('the server has forgotten the permanent auth key of DC', dcId);
+    if(this.loggingOut) {
+      return;
+    }
+
+    const permanent = await this.authorizer.auth(dcId, true);
+    const forgottenHex = bytesToHex(permAuthKey.key);
+    const keyHex = bytesToHex(permanent.authKey.key);
+    let kept = false;
+    await AccountController.update(this.getAccountNumber(), (data) => {
+      // * nothing is written for an account that is logging out, nor into a slot another account has moved to
+      if(this.loggingOut || AccountController.shifting || data[ak] !== forgottenHex) {
+        return;
+      }
+
+      kept = true;
+      return {
+        ...makePermAuthKeyData(dcId, permanent),
+        // * the account's state is kept under this DC's key (loadState's CHANGED_AUTH), and the account is the same
+        ...(dcId === App.baseDcId ? {auth_key_fingerprint: getAuthKeyFingerprint(keyHex)} : undefined)
+      };
+    });
+
+    if(kept) {
+      this.permAuthKeysMadeAnew.set(dcId, permanent.authKey);
+      this.permAuthKeysInUse.set(dcId, keyHex);
+      this.setPermAuthKey(dcId, permanent.authKey);
+    }
+  }
+
+  private setPermAuthKey(dcId: DcId, permAuthKey: MTAuthKey) {
+    for(const key of [`${dcId}`, `${dcId}-media`]) {
+      this.tempAuthKeys[key]?.setPermAuthKey(permAuthKey);
+    }
+  }
+
+  // * Kept in the account's data next to the permanent keys they are bound to: encrypted with them
+  // * under a passcode, and gone with them at log out
+  private storeTempAuthKey(key: string, stored: StoredTempAuthKey) {
+    AccountController.update(this.getAccountNumber(), (data) => {
+      // * nothing is written for an account that is logging out, nor while the accounts move to
+      // * other slots after a log out - this one may no longer be in its own
+      if(this.loggingOut || AccountController.shifting) {
+        return;
+      }
+
+      const keys = {...data.temp_auth_keys};
+      if(stored) {
+        keys[key] = stored;
+      } else {
+        delete keys[key];
+      }
+
+      return {temp_auth_keys: keys};
+    }).catch((err) => {
+      this.log.error('can\'t keep temporary auth key', err);
+    });
+  }
+
+  // * with PFS off (?noPfs=1) the kept keys have no use, and are not kept
+  private dropTempAuthKeys() {
+    if(this.droppedTempAuthKeys) {
+      return;
+    }
+
+    this.droppedTempAuthKeys = true;
+    AccountController.update(this.getAccountNumber(), (data) => {
+      return !this.loggingOut && !AccountController.shifting && data.temp_auth_keys ? {temp_auth_keys: undefined} : undefined;
+    }).catch(noop);
+  }
+
+  private changeNetworkerTransport(networker: MTPNetworker, transport?: MTTransport) {
+    const oldTransport = networker.transport;
+    if(oldTransport) {
+      DcConfigurator.removeTransport(this.dcConfigurator.chosenServers, oldTransport);
+    }
+
+    networker.changeTransport(transport);
+  }
+
+  private onNetworkerDrain(networker: MTPNetworker) {
+    this.log('networker drain', networker.dcId);
+    networker.onDrain = undefined;
+    this.changeNetworkerTransport(networker);
+    networker.destroy();
+    this.networkerFactory.removeNetworker(networker);
+    DcConfigurator.removeTransport(this.cachedNetworkers, networker);
+  }
+
+  public setOnDrainIfNeeded(networker: MTPNetworker) {
+    if(!DESTROY_NETWORKERS || networker.onDrain) {
+      return;
+    }
+
+    const checkPromise: Promise<boolean> = networker.isFileNetworker ?
+      Promise.resolve(true) :
+      this.getBaseDcId().then((baseDcId) => networker.dcId !== baseDcId);
+    checkPromise.then((canRelease) => {
+      if(networker.onDrain) {
+        return;
+      }
+
+      if(canRelease) {
+        networker.onDrain = () => this.onNetworkerDrain(networker);
+        networker.setDrainTimeout();
+      }
+    });
+  }
+
+  public setUpdatesProcessor(callback: (obj: any) => void) {
+    this.networkerFactory.setUpdatesProcessor(callback);
+  }
+
+  public invokeApi<T extends keyof MethodDeclMap>(method: T, params: MethodDeclMap[T]['req'] = {}, options: InvokeApiOptions = {}): CancellablePromise<MethodDeclMap[T]['res']> {
+    // /////this.log('Invoke api', method, params, options);
+
+    /* if(!this.lol) {
+      networkerFactory.updatesProcessor({_: 'new_session_created'}, true);
+      this.lol = true;
+    } */
+
+    const deferred = deferredPromise<MethodDeclMap[T]['res']>();
+
+    let {afterMessageId, prepareTempMessageId} = options;
+    if(prepareTempMessageId) {
+      // * whichever way it went: one that failed is waited for no more (MSG_WAIT_FAILED below)
+      const forget = () => {
+        delete this.afterMessageTempIds[prepareTempMessageId];
+      };
+      deferred.then(forget, forget);
+    }
+
+    if(MOUNT_CLASS_TO) {
+      const startTime = Date.now();
+      const interval = ctx.setInterval(() => {
+        if(!cachedNetworker || !cachedNetworker.isStopped()) {
+          this.log.error('Request is still processing:', method, params, options, 'time:', (Date.now() - startTime) / 1000);
+        }
+        // this.cachedUploadNetworkers[2].requestMessageStatus();
+      }, 5e3);
+
+      deferred.catch(noop).finally(() => {
+        clearInterval(interval);
+      });
+    }
+
+    const rejectPromise = async(error: ApiError) => {
+      if(!error) {
+        error = makeError('ERROR_EMPTY');
+      } else if(!isObject(error)) {
+        error = makeError(undefined, error);
+      }
+
+      if((error.code === 401 && error.type === 'SESSION_REVOKED') ||
+        (error.code === 406 && error.type === 'AUTH_KEY_DUPLICATED')) {
+        this.logOut();
+      }
+
+      if(options.ignoreErrors) {
+        throw error;
+      }
+
+      if(error.code === 406) {
+        error.handled = true;
+      }
+
+      if(!options.noErrorBox) {
+        // error.stack = stack || (error.originalError && error.originalError.stack) || error.stack || (new Error()).stack;
+        setTimeout(() => {
+          if(!error.handled) {
+            if(error.code === 401) {
+              this.logOut();
+            } else {
+              // ErrorService.show({error: error}); // WARNING
+            }
+
+            error.handled = true;
+          }
+        }, 100);
+      }
+
+      throw error;
+    };
+
+    let dcId: DcId;
+
+    let cachedNetworker: MTPNetworker;
+    // const stack = (new Error()).stack || 'empty stack';
+    const performRequest = (): Promise<any> => {
+      if(afterMessageId) {
+        const after = this.afterMessageTempIds[afterMessageId];
+        if(after) {
+          options.afterMessageId = after.messageId;
+        }
+      }
+
+      const promise = cachedNetworker.wrapApiCall(method, params, options);
+
+      if(prepareTempMessageId) {
+        this.afterMessageTempIds[prepareTempMessageId] = {
+          messageId: (options as MTMessage).messageId,
+          promise: deferred
+        };
+      }
+
+      return promise.catch((error: ApiError) => {
+        // if(!options.ignoreErrors) {
+        if(error.type !== 'FILE_REFERENCE_EXPIRED' && error.type !== 'FILE_REFERENCE_INVALID'/*  && error.type !== 'MSG_WAIT_FAILED' */) {
+          this.log.error('Error', error.code, error.type, this.baseDcId, dcId, method, params);
+        }
+
+        if(error.code === 401 && this.baseDcId === dcId) {
+          if(error.type !== 'SESSION_PASSWORD_NEEDED') {
+            // * the slot's own session only: Web A takes a slot without a DC for one nobody is signed in to
+            AccountController.update(this.getAccountNumber(), (data) => {
+              return this.holdsSession(data) ? {dcId: undefined} : undefined;
+            });
+          }
+          throw error;
+        } else if(error.code === 401 && this.baseDcId && dcId !== this.baseDcId) {
+          // * the home DC's authorization imported once for the requests that hit 401 meanwhile, and anew for the next
+          // * 401 (as tdesktop's _authWaiters): kept for the session instead, one failed import would fail every later
+          // * request there, and a DC that has dropped the authorization since would send them round in circles
+          return this.invokeApiSingleProcess({
+            method: 'auth.exportAuthorization',
+            params: {dc_id: dcId},
+            options: {noErrorBox: true},
+            processResult: (exportedAuth) => {
+              return this.invokeApi('auth.importAuthorization', {
+                id: exportedAuth.id,
+                bytes: exportedAuth.bytes
+              }, {dcId, noErrorBox: true});
+            }
+          }).then(() => performRequest());
+        } else if(error.code === 303) {
+          // * a 303 of a kind not listed here is an ordinary error, as in tdesktop's onErrorDefault; FILE_MIGRATE comes
+          // * as a 303 too (payments.getBankCardData), and moves only the request, as its 400 below does
+          const match = error.type.match(/^(PHONE_MIGRATE_|NETWORK_MIGRATE_|USER_MIGRATE_|STATS_MIGRATE_|FILE_MIGRATE_)(\d+)/);
+          const newDcId = match && +match[2] as DcId;
+          if(newDcId && newDcId !== dcId) {
+            if(options.dcId || match[1] === 'FILE_MIGRATE_') {
+              options.dcId = newDcId;
+            } else if(!this.setBaseDcId(newDcId)) {
+              // * the request would only go back where it was told to leave
+              throw error;
+            }
+
+            return this.invokeApi(method, params, options);
+          }
+
+          throw error;
+        } else if(error.code === 400 && error.type.indexOf('FILE_MIGRATE') === 0) {
+          const newDcId = +error.type.match(/^(FILE_MIGRATE_)(\d+)/)[2] as DcId;
+          if(newDcId !== dcId) {
+            options.dcId = newDcId;
+            return this.invokeApi(method, params, options);
+          } else {
+            throw error;
+          }
+        } else if(error.code === 400 && error.type === 'CONNECTION_NOT_INITED') {
+          this.networkerFactory.unsetConnectionInited();
+          return performRequest();
+        } else if(!options.rawError && error.code === 420 && !error.type.includes('SLOWMODE_WAIT') && error.type !== 'FROZEN_METHOD_INVALID') {
+          const match = error.type.match(/^FLOOD_WAIT_(\d+)/) || error.type.match(/_(\d+)_?/);
+          let waitTime: number;
+          if(match) {
+            waitTime = +match[1];
+          }
+
+          if(error.type.includes('FLOOD_PREMIUM_WAIT')) {
+            Promise.all([
+              this.getAppConfig(),
+              this.appStateManager.getState()
+            ]).then(([appConfig, state]) => {
+              const timestamp = tsNow(true);
+              const shouldShowToast = (timestamp - (state.shownUploadSpeedTimestamp || 0)) >= appConfig.upload_premium_speedup_notify_period;
+              if(!shouldShowToast) {
+                return;
+              }
+
+              this.appStateManager.pushToState('shownUploadSpeedTimestamp', timestamp);
+              this.rootScope.dispatchEvent('file_speed_limited', {
+                increaseTimes: (options.fileUpload ? appConfig.upload_premium_speedup_upload : appConfig.upload_premium_speedup_download) || 10,
+                isUpload: !!options.fileUpload
+              });
+            });
+          }
+
+          waitTime ||= 1;
+
+          if(waitTime > (options.floodMaxTimeout ?? 60) && !options.prepareTempMessageId) {
+            throw error;
+          }
+
+          return pause(waitTime/* (waitTime + 5) */ * 1000).then(() => performRequest());
+        } else if(!options.rawError && ['MSG_WAIT_FAILED', 'MSG_WAIT_TIMEOUT'].includes(error.type)) {
+          const after = this.afterMessageTempIds[afterMessageId];
+
+          afterMessageId = undefined;
+          delete options.afterMessageId;
+
+          // * sent on its own once the one it waited for is over, whichever way it went, as tdesktop resends it: taken
+          // * down with the one before, a text sent right after a sticker the chat refuses failed with its error
+          if(after) return after.promise.then(() => performRequest(), () => performRequest());
+          else return performRequest();
+        } else if(!options.rawError && error.code === 500) {
+          if(options.noRetry) {
+            throw error;
+          }
+
+          const now = Date.now();
+          if(options.stopTime) {
+            if(now >= options.stopTime) {
+              throw error;
+            }
+          }
+
+          options.waitTime = options.waitTime ? Math.min(60, options.waitTime * 1.5) : 1;
+          return pause(options.waitTime * 1000).then(() => performRequest());
+        } else if((error.type === 'UNKNOWN' && !options.noRetry) || error.type === 'MTPROTO_CLUSTER_INVALID') { // cluster invalid - request from regular user to premium endpoint
+          return pause(1000).then(() => performRequest());
+        } else {
+          // * taken once: a reference refused fresh as well is the server's last word. Where the request ends here, the
+          // * callback does not go on with its error either (the tabs get a refused paid send's options:
+          // * insufficent_stars_for_message)
+          const renew = options.renewFileReference;
+          delete options.renewFileReference;
+          if(renew && /^FILE_REFERENCE_/.test(error.type)) {
+            return renew().then((renewed) => {
+              if(!renewed) throw error;
+              return performRequest();
+            });
+          }
+
+          if(RepayRequestHandler.canHandleError(error))
+            error = RepayRequestHandler.attachInvokeArgsToError(error, [method, params, options]);
+
+          throw error;
+        }
+      });
+    }
+
+    let p: Promise<MTPNetworker>;
+    if(dcId = (options.dcId || this.baseDcId)) {
+      p = this.getNetworker(dcId, options);
+    } else {
+      p = this.getBaseDcId().then((baseDcId) => this.getNetworker(dcId = baseDcId, options));
+    }
+
+    p.then((networker) => {
+      cachedNetworker = networker;
+      const promise = performRequest();
+      cachedNetworker.attachPromise(deferred, options as MTMessage);
+      return promise;
+    })
+    .then(deferred.resolve.bind(deferred))
+    .catch(rejectPromise)
+    .catch(deferred.reject.bind(deferred));
+
+    return deferred;
+  }
+}

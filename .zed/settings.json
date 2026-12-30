@@ -1,0 +1,20 @@
+{
+  "file_scan_exclusions": [
+    "**/node_modules",
+    "**/dist",
+    "public",
+    "snapshot-server/snapshots",
+    "src/scripts/in/schema.json",
+    "src/scripts/out/schema.json",
+    "src/lib/mtproto/schema.ts",
+    "**/.svn",
+    "**/.hg",
+    "**/.jj",
+    "**/CVS",
+    "**/.DS_Store",
+    "**/Thumbs.db",
+    "**/.classpath",
+    "**/.settings",
+    "**/.git"
+  ]
+}

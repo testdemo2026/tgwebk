@@ -1,0 +1,81 @@
+import readBlobAsUint8Array from '@helpers/blob/readBlobAsUint8Array';
+import {ActiveAccountNumber} from '@lib/accounts/types';
+import CacheStorageController from '@lib/files/cacheStorage';
+import {RequestSynchronizer} from '@lib/hls/requestSynchronizer';
+import {StreamFetchingRange} from '@lib/hls/splitRangeForGettingFileParts';
+import {getMtprotoMessagePort, serviceMessagePort} from '@lib/serviceWorker/index.service';
+
+
+type RequestFilePartIdentificationParams = {
+  docId: string;
+  dcId: number;
+  cacheSuffix?: string;
+  accountNumber: ActiveAccountNumber;
+};
+
+const cacheStorage = new CacheStorageController('cachedHlsStreamChunks');
+const requestSynchronizer = new RequestSynchronizer<string, Uint8Array>();
+
+export async function fetchAndConcatFileParts(
+  params: RequestFilePartIdentificationParams,
+  ranges: StreamFetchingRange[]
+) {
+  const fileParts: Uint8Array[] = [];
+  let totalLength = 0;
+
+  for(const range of ranges) {
+    const bytes = await requestSynchronizer.performRequest(
+      getChunkFilename(params, range),
+      () => fetchFilePart(params, range)
+    );
+
+    totalLength += bytes.length;
+    fileParts.push(bytes);
+  }
+
+  if(fileParts.length === 1) return fileParts[0];
+
+  const result = new Uint8Array(totalLength);
+
+  let currentOffset = 0;
+
+  for(const part of fileParts) {
+    result.set(part, currentOffset);
+    currentOffset += part.length;
+  }
+
+  return result;
+}
+
+
+async function fetchFilePart(params: RequestFilePartIdentificationParams, range: StreamFetchingRange) {
+  try {
+    // throw '';
+    if(params.cacheSuffix === '&unavailable=1') throw Error('No account');
+    const filename = getChunkFilename(params, range);
+    const blob: Blob = await cacheStorage.getFile(filename, 'blob');
+    const bytes = await readBlobAsUint8Array(blob);
+    return bytes;
+  } catch{
+    // * asked of the MTProto worker connected now: when it goes with the last tab, the request fails instead of
+    // * waiting for an answer that never comes, and a retry asks the next one
+    const {bytes} = await serviceMessagePort.invoke('requestFilePart', {
+      ...params,
+      ...range
+    }, undefined, getMtprotoMessagePort());
+    if(params.cacheSuffix !== '&unavailable=1') saveChunkToCache(bytes, params, range).catch(() => {});
+    return bytes;
+  }
+}
+
+function getChunkFilename(params: RequestFilePartIdentificationParams, range: StreamFetchingRange) {
+  return `${params.accountNumber}-${params.docId}?offset=${range.offset}&limit=${range.limit}` + (params.cacheSuffix || '');
+}
+
+async function saveChunkToCache(bytes: Uint8Array, params: RequestFilePartIdentificationParams, range: StreamFetchingRange) {
+  const filename = getChunkFilename(params, range);
+
+  const response = new Response(bytes as BodyInit);
+
+  await cacheStorage.save({entryName: filename, response, size: bytes.length, contentType: 'application/octet-stream'});
+}

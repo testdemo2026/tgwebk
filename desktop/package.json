@@ -1,0 +1,40 @@
+{
+  "name": "tgwebk",
+  "version": "0.2.29",
+  "private": true,
+  "description": "tgwebk desktop client",
+  "author": "tweb desktop contributors",
+  "license": "GPL-3.0-only",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "node scripts/launch.cjs",
+    "dev": "node scripts/launch.cjs --dev",
+    "build:web": "node scripts/build-web.cjs",
+    "prepare:tools": "node scripts/prepare-tools.cjs",
+    "pack": "npm run icons && npm run prepare:tools && npm run build:web && node scripts/package.cjs",
+    "icons": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-icons.ps1",
+    "dist": "npm run icons && npm run prepare:tools && npm run build:web && node scripts/package.cjs --zip",
+    "test": "node --test tests/*.test.cjs",
+    "test:portable": "node scripts/portable-check.cjs",
+    "test:smoke": "node scripts/smoke.cjs",
+    "test:regression": "node scripts/regression.cjs"
+  },
+  "devDependencies": {
+    "@electron/asar": "3.4.1",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "org.tweb.desktop",
+    "productName": "tgwebk",
+    "directories": {"output": "release"},
+    "files": ["portable/*.cjs", "main.cjs", "drive/*.cjs", "drive/LICENSE", "tools/*.cjs", "downloads-preload.cjs", "paths.cjs", "storage.cjs", "login.cjs", "windowLifecycle.cjs", "package.json", "assets/icon.ico",
+      "web/**/*", "!web/**/*.map", "!web/**/*.log", "!web/**/__desktop_regression__/**"
+    ],
+    "extraResources": [
+      {"from": "../LICENSE", "to": "LICENSE.tweb"},
+      {"from": "tools/bin", "to": "tools/yt-dlp", "filter": ["yt-dlp.exe", "ffmpeg.exe", "ffprobe.exe", "deno.exe"]}
+    ],
+    "win": {"icon": "assets/icon.ico"}
+  }
+}

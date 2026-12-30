@@ -1,0 +1,1 @@
+For bundled pages load app modules via window.e2eImport with a full literal path in the spec. Check focus screenshot pairs by eye. Use all themes after color changes. Respect the signed-in test limits in the root instructions.

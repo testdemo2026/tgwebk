@@ -1,0 +1,27 @@
+node_modules/
+web/
+release/
+tools/bin/
+local-data/
+dev-data/
+**/transfers.sqlite*
+
+# Private runtime data, even when a portable folder is moved within desktop/.
+**/TWeb Desktop Data/
+**/Login/
+**/Data/
+**/Cache/
+**/Transfers/
+**/Downloads/
+**/logs/
+**/Logs/
+*.log
+.env
+.env.*
+*.session
+*.session-journal
+*.dmp
+*.pfx
+*.p12
+*.pem
+*.key

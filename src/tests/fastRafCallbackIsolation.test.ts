@@ -1,0 +1,85 @@
+import {afterEach, describe, expect, test, vi} from 'vitest';
+import {fastRaf, fastRafConventional, fastRafPromise} from '@helpers/schedulers';
+import {drawnByHand} from '@/tests/helpers/animationFrames';
+
+describe('fastRaf callback isolation', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  test('one throwing callback does not cancel the rest of the batch', () => {
+    const flush = drawnByHand();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ran: string[] = [];
+
+    fastRaf(() => {
+      throw new Error('boom');
+    });
+    fastRaf(() => ran.push('second'));
+    fastRaf(() => ran.push('third'));
+
+    flush();
+
+    expect(ran).toEqual(['second', 'third']);
+    expect(errors).toHaveBeenCalled();
+    errors.mockRestore();
+  });
+
+  test('fastRafPromise still settles when an earlier callback in its batch throws', async() => {
+    const flush = drawnByHand();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    fastRaf(() => {
+      throw new Error('boom');
+    });
+    const promise = fastRafPromise();
+
+    flush();
+
+    // the whole hazard: losing this resolve would leave the module-level `rafPromise` pending and
+    // hand the same dead promise to every later caller
+    await expect(promise).resolves.toBeUndefined();
+    errors.mockRestore();
+  });
+
+  test('a later fastRafPromise is not poisoned by the previous batch', async() => {
+    const flush = drawnByHand();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    fastRaf(() => {
+      throw new Error('boom');
+    });
+    const first = fastRafPromise();
+    flush();
+    await first;
+
+    const second = fastRafPromise();
+    expect(second).not.toBe(first);
+    flush();
+    await expect(second).resolves.toBeUndefined();
+    errors.mockRestore();
+  });
+
+  test('fastRafConventional keeps batching after a callback throws', () => {
+    const flush = drawnByHand();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ran: string[] = [];
+
+    fastRafConventional(() => {
+      throw new Error('boom');
+    });
+    fastRafConventional(() => ran.push('second'));
+    flush();
+
+    expect(ran).toEqual(['second']);
+
+    // `processing` stuck true would make this run synchronously instead of on the next frame
+    const later: string[] = [];
+    fastRafConventional(() => later.push('deferred'));
+    expect(later).toEqual([]);
+    flush();
+    expect(later).toEqual(['deferred']);
+
+    errors.mockRestore();
+  });
+});

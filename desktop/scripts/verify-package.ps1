@@ -19,7 +19,7 @@ try {
     }
     $names[$path] = $entry
   }
-  foreach($required in 'tgwebk.exe','resources/app.asar','resources/LICENSE.electron','resources/LICENSES.chromium.html','resources/LICENSE.tweb') {
+  foreach($required in 'tgwebk.exe','resources/app.asar','resources/LICENSE.electron','resources/LICENSES.chromium.html','resources/LICENSE.tweb','resources/THIRD_PARTY_NOTICES.txt') {
     if(!$names[$required].Length) { throw "Missing ZIP entry: $required" }
   }
   [IO.Compression.ZipFileExtensions]::ExtractToFile($names['resources/app.asar'], $temp, $true)

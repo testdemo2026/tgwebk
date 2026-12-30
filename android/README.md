@@ -24,9 +24,13 @@
 - `LocalMediaServer.kt`：`127.0.0.1` 随机端口鉴权 HTTP 媒体代理（Range 拖动、HLS `.m3u8` 改写、SSRF 拦截、保险箱上锁立即失效）
 - `TransferForegroundService.kt`：`foregroundServiceType="dataSync"` 前台保活与通知栏进度
 
+## 发行许可
+
+同步前端时会生成 `assets/web/THIRD_PARTY_NOTICES.txt`，包含项目与组件许可。发布前请检查[许可与来源](../THIRD_PARTY_NOTICES.md)，核实组件版本与授权范围。
+
 ## 常用命令
 
-先按[根目录说明](../README.md#web-development)安装前端依赖，再运行 `npm --prefix desktop ci`。以下命令均从仓库根目录执行。
+将 `ANDROID_HOME` 指向 Android SDK 目录。先按[根目录说明](../README.md#web-development)安装前端依赖，再运行 `npm --prefix desktop ci`。以下命令均从仓库根目录执行。
 
 ```powershell
 # 1. 重新构建前端并同步到 android/app/src/main/assets/web/

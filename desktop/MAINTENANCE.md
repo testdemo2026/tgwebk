@@ -52,7 +52,7 @@ git diff --cached --check
 
 暂存区中只能有预期的源码、文档、图标、锁文件和人工生成的测试素材。
 不能包含账号会话、验证码、密码、API 私密配置、访问令牌、聊天截图或下载文件。
-源码修复按一个功能整理成一个提交；只在用户要求提交或发布时执行对应操作。
+验证通过后按根目录 [AGENTS.md](../AGENTS.md) 自动提交并推送本次改动。仅在用户要求发版时创建 Release。
 
 ## 验证与生成发行包
 
@@ -60,7 +60,7 @@ git diff --cached --check
 
 `scripts/public-assets.cjs` 只从共享 `public/` 补充运行资源。这里可能有本机网站构建，不能把整个目录复制到桌面包。脚本检查当前 JS、CSS 和 HTML 的静态引用，额外保留按名称加载的媒体封面、支付图标、表情、反应动画、语音 Worker 和当前 Web K 版本的更新说明。新增动态路径时同步更新规则和 `tests/publicAssets.test.cjs`。保留 `desktop/web/` 中供构建检查使用的源映射，electron-builder 将它们排除在发行包外。
 
-核对发行内容时请同时检查 ZIP 和内部的 `app.asar`。ZIP 中没有散落的图片不代表表情被删除。统计文件数时按 ZIP 的文件条目计，跳过目录，分别比较 ZIP 字节数和所有文件解压后的字节数。
+核对发行内容时请同时检查 ZIP 和内部的 `app.asar`。确认 `resources/THIRD_PARTY_NOTICES.txt` 包含项目及组件许可。发版前核实[第三方许可说明](../THIRD_PARTY_NOTICES.md)中的版本和兼容性。ZIP 中没有散落的图片不代表表情被删除。统计文件数时按 ZIP 的文件条目计，跳过目录，分别比较 ZIP 字节数和所有文件解压后的字节数。
 
 ```cmd
 npm --prefix desktop test
@@ -82,7 +82,7 @@ npm --prefix desktop run test:regression
 1. 更新 `desktop/package.json`、对应锁文件版本，以及 [CHANGELOG.md](CHANGELOG.md)。
 2. 完成上述验证，检查 ZIP 条目不含运行数据、环境文件、日志或测试临时目录。
 3. 为实际要上传的 ZIP 计算 SHA-256；若包内说明文档或其他字节变动，必须重新计算。
-4. 提交、推送和发布按根目录 [AGENTS.md](../AGENTS.md) 的授权范围执行。提交仅包含本次改动，默认分支为 `main`。只做收尾时不推送。
+4. 核对远端 `main`、待发布提交和 CI 结果，确认许可说明随包分发。
 5. 获用户明确授权后可代为发布。桌面版标签采用 `desktop-v<版本>`，Release 附件为干净 ZIP 和摘要文件，发布前核对大小及 SHA-256。
 
 已发布的旧版本和附件保留原样，不用新的构建覆盖历史附件。

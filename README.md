@@ -2,7 +2,7 @@
 
 基于 Telegram Web K 的非官方客户端，支持 Web、Windows 便携版和 Android，集成光鸭云盘、yt-dlp 下载、文件转存和本地广告过滤。
 
-[下载最新版本](https://github.com/testdemo2026/tgwebk/releases/latest) · [更新记录](desktop/CHANGELOG.md) · [反馈问题](https://github.com/testdemo2026/tgwebk/issues)
+[下载最新版本](https://github.com/testdemo2026/tgwebk/releases/latest) · [更新记录](desktop/CHANGELOG.md)
 
 ## 下载与安装
 
@@ -54,29 +54,10 @@ pnpm start
 | 检查改动 | `pnpm exec vitest run <测试文件>`、`pnpm run typecheck`、`pnpm lint`、`npm --prefix desktop test` |
 | 本机调试 | `?test=1` 连接测试 DC，`?debug=1` 开启调试日志。请保护[本地快照](snapshot-server/README.md)中的账号数据。 |
 
-## 反馈与许可
+## 开源许可
 
-提交 [Issue](https://github.com/testdemo2026/tgwebk/issues) 时请注明平台、应用版本和复现步骤。请先移除日志与截图中的个人资料。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
+tgwebk 基于 [Telegram Web K](https://github.com/morethanwords/tweb) 和 [Webogram](https://github.com/zhukov/webogram)。项目主代码沿用 [GNU GPL 第 3 版（GPL-3.0-only）](LICENSE)。第三方组件保留各自的版权和许可。
 
-本项目基于 [Telegram Web K](https://github.com/morethanwords/tweb) 和 [Webogram](https://github.com/zhukov/webogram)，采用 [GPL-3.0-only](LICENSE) 许可证。光鸭相关代码见[许可与来源](desktop/drive/LICENSE)。
+[第三方许可与来源](THIRD_PARTY_NOTICES.md) · [各版本源码与安装包](https://github.com/testdemo2026/tgwebk/releases)
 
-<details>
-<summary>第三方依赖与许可</summary>
-
-* [BigInteger.js](https://github.com/peterolson/BigInteger.js) ([Unlicense](https://github.com/peterolson/BigInteger.js/blob/master/LICENSE))
-* [fflate](https://github.com/101arrowz/fflate) ([MIT License](https://github.com/101arrowz/fflate/blob/master/LICENSE))
-* [cryptography](https://github.com/spalt08/cryptography) ([Apache License 2.0](https://github.com/spalt08/cryptography/blob/master/LICENSE))
-* [emoji-data](https://github.com/iamcal/emoji-data) ([MIT License](https://github.com/iamcal/emoji-data/blob/master/LICENSE))
-* [emoji-test-regex-pattern](https://github.com/mathiasbynens/emoji-test-regex-pattern) ([MIT License](https://github.com/mathiasbynens/emoji-test-regex-pattern/blob/main/LICENSE))
-* [tlottie](https://github.com/dkaraush/tlottie) (MIT License)
-* [fast-png](https://github.com/image-js/fast-png) ([MIT License](https://github.com/image-js/fast-png/blob/master/LICENSE))
-* [opus-recorder](https://github.com/chris-rudmin/opus-recorder) ([BSD License](https://github.com/chris-rudmin/opus-recorder/blob/master/LICENSE.md))
-* [Prism](https://github.com/PrismJS/prism) ([MIT License](https://github.com/PrismJS/prism/blob/master/LICENSE))
-* [Solid](https://github.com/solidjs/solid) ([MIT License](https://github.com/solidjs/solid/blob/main/LICENSE))
-* [TinyLD](https://github.com/komodojp/tinyld) ([MIT License](https://github.com/komodojp/tinyld/blob/develop/license))
-* [libwebp.js](https://libwebpjs.appspot.com/)
-* fastBlur
-* [Mediabunny](https://github.com/Vanilagy/mediabunny) ([Mozilla Public License 2.0](https://github.com/Vanilagy/mediabunny/blob/main/LICENSE))
-* [Temml](https://github.com/ronkok/Temml) ([MIT License](https://github.com/ronkok/Temml/blob/main/LICENSE))
-
-</details>
+**再分发提示**　0.2.29 包含仅授权 GPL 第 2 版的 3D 星形组件。该组件与主项目的许可兼容性尚未解决，重新分发前请查看[具体说明](THIRD_PARTY_NOTICES.md#版本兼容性)。

@@ -2,6 +2,7 @@ import {cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSy
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import packageNotices from '../../scripts/package-notices.cjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const androidDir = path.resolve(scriptDir, '..');
@@ -49,6 +50,7 @@ function copyTree(src, dst) {
 }
 
 copyTree(sourceDir, targetDir);
+packageNotices(targetDir);
 
 // Patch Android-only CSP to allow our loopback 127.0.0.1 authenticated media proxy (HLS/Range/vault)
 // while keeping all external origins blocked. Root index.html remains untouched.

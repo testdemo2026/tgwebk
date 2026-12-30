@@ -67,6 +67,7 @@ print(json.dumps({
   "webCount": len(web_files),
   "wasmCount": len(wasm_files),
   "hasIndex": 'assets/web/index.html' in names,
+  "hasNotices": 'assets/web/THIRD_PARTY_NOTICES.txt' in names and z.getinfo('assets/web/THIRD_PARTY_NOTICES.txt').file_size > 0,
   "hasDex": any(n.endswith('.dex') for n in names),
   "hasManifest": 'AndroidManifest.xml' in names,
   "cspAllowsLoopbackImg": bool(__import__('re').search(r"img-src[^;]*http://127\.0\.0\.1:\*", idx)),
@@ -84,6 +85,7 @@ print(json.dumps({
     check('Bundled yt-dlp/FFmpeg/QuickJS native runtime packaged', info.soFiles.length > 0 && unexpectedSo.length === 0,
       unexpectedSo.length === 0 ? `${info.soFiles.length} yt-dlp runtime .so entries` : `unexpected: ${unexpectedSo.join(', ')}`);
     check('Web bundle packed inside APK', info.hasIndex && info.webCount > 10, `${info.webCount} web files, ${info.wasmCount} wasm`);
+    check('Project and third-party license notices included', info.hasNotices);
     check('No .map sourcemap leakage in APK', info.mapFiles.length === 0, `${info.mapFiles.length} .map files`);
     check('DEX & binary AndroidManifest present', info.hasDex && info.hasManifest);
     check('Android CSP allows loopback media proxy only', info.cspAllowsLoopbackImg && info.cspAllowsLoopbackMedia);
@@ -93,7 +95,8 @@ print(json.dumps({
   }
 
   // 4. Inspect real compiled manifest via Android SDK aapt2
-  const sdkRoot = process.env.ANDROID_HOME || 'F:\\software\\AndroidSDK';
+  const sdkRoot = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+  if(!sdkRoot) throw new Error('Set ANDROID_HOME to the Android SDK directory');
   const buildToolsDir = path.join(sdkRoot, 'build-tools');
   let aapt2;
   if(existsSync(buildToolsDir)) {
@@ -151,6 +154,7 @@ print(json.dumps({
   "entries": len(names),
   "soFiles": so_files,
   "hasManifest": any(n.endswith('AndroidManifest.xml') for n in names),
+  "hasNotices": 'assets/web/THIRD_PARTY_NOTICES.txt' in names and z.getinfo('assets/web/THIRD_PARTY_NOTICES.txt').file_size > 0,
   "hasDex": any(n.endswith('.dex') for n in names),
   "hasBundleConfig": 'BundleConfig.pb' in names
 }))

@@ -1,9 +1,22 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {mkdtempSync, mkdirSync, writeFileSync, rmSync} = require('node:fs');
+const {mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join, resolve} = require('node:path');
 const {spawnSync} = require('node:child_process');
+
+const packageNotices = require('../../scripts/package-notices.cjs');
+
+test('bundles the original project and component licenses without local paths', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'tgwebk-notices-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  packageNotices(dir);
+  const notices = readFileSync(join(dir, 'THIRD_PARTY_NOTICES.txt'), 'utf8');
+  for(const file of ['LICENSE', 'desktop/drive/LICENSE', 'src/vendor/telegram-3d-star/LICENSE']) {
+    assert.ok(notices.includes(readFileSync(resolve(__dirname, '../..', file), 'utf8')));
+  }
+  assert.ok(!notices.includes(resolve(__dirname, '../..')));
+});
 
 test('verifies the archived ASAR and the outer portable ZIP', {skip: process.platform !== 'win32'}, (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'desktop-zip-'));
@@ -29,6 +42,7 @@ test('verifies the archived ASAR and the outer portable ZIP', {skip: process.pla
     for(const name of ['tgwebk.exe', 'resources/LICENSE.electron', 'resources/LICENSES.chromium.html', 'resources/LICENSE.tweb']) {
       file('tgwebk-1-Portable/' + name);
     }
+    packageNotices(join(cwd, 'tgwebk-1-Portable/resources'));
     if(extra) file(extra, '{"version":"2"}');
     const packed = spawnSync(process.execPath, ['-e', 'require(\'@electron/asar\').createPackage(...process.argv.slice(1))',
       join(cwd, 'app'), join(cwd, 'tgwebk-1-Portable/resources/app.asar')], {cwd: __dirname, encoding: 'utf8'});

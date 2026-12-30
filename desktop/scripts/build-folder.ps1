@@ -14,6 +14,8 @@ foreach($private in 'Login','Data','Cache','Downloads','Transfers','Logs','TWeb 
 Copy-Item -LiteralPath $runtime -Destination $folder -Recurse -Exclude 'default_app.asar','version','*.log','*.dmp','*.map'
 Move-Item -LiteralPath (Join-Path $folder 'LICENSE.electron.txt') -Destination (Join-Path $folder 'resources/LICENSE.electron')
 Move-Item -LiteralPath (Join-Path $folder 'LICENSES.chromium.html') -Destination (Join-Path $folder 'resources/LICENSES.chromium.html')
+node (Join-Path $desktopRoot '../scripts/package-notices.cjs') (Join-Path $folder 'resources')
+if($LASTEXITCODE -ne 0) { throw 'Could not package license notices' }
 $toolsBinRoot = Join-Path $folder 'resources\tools\yt-dlp'
 $allowedToolsExe = @('yt-dlp.exe', 'ffmpeg.exe', 'ffprobe.exe', 'deno.exe')
 $executables = @(Get-ChildItem -LiteralPath $folder -Recurse -File -Filter '*.exe')

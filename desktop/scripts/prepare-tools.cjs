@@ -55,19 +55,6 @@ function findFileRecursive(dir, filename) {
   return null;
 }
 
-function findLocalFfmpegDir() {
-  const candidates = [
-    process.env.TWEB_FFMPEG_BIN_DIR,
-    'D:\\software\\office\\ffmpeg_Portable\\bin'
-  ].filter(Boolean);
-  for(const dir of candidates) {
-    if(fs.existsSync(path.join(dir, 'ffmpeg.exe')) && fs.existsSync(path.join(dir, 'ffprobe.exe'))) {
-      return dir;
-    }
-  }
-  return null;
-}
-
 async function ensureYtDlp() {
   if(fs.existsSync(ytdlpPath) && fs.statSync(ytdlpPath).size > 1024 * 1024) {
     console.log('[prepare-tools] yt-dlp.exe already staged.');

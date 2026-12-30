@@ -7,10 +7,6 @@ import classNames from '@helpers/string/classNames';
 import {IconTsx} from '@components/iconTsx';
 import RippleElement from '@components/rippleElement';
 import filterReplyMarkupRows from '@components/chat/bubbleParts/filterReplyMarkupRows';
-import {isHistoryMessage} from '@components/chat/chatType';
-import {resolveChatPeerKind} from '@components/chat/adFilterBubble';
-import {filterAdReplyMarkupRows, isEligibleForAdFilter} from '@lib/adFilter/engine';
-import {isAdMessageExpanded, useAdFilterSettings} from '@lib/adFilter/store';
 
 type ContextValue = {
   elements: () => JSX.Element[]
@@ -120,28 +116,7 @@ ReplyMarkupLayout.Inline = (props: {
   message?: Message.message,
   wrapOptions?: WrapSomethingOptions
 }) => {
-  const adFilterSettings = useAdFilterSettings();
-  const rows = createMemo(() => {
-    const base = filterReplyMarkupRows(props.rows);
-    if(
-      !props.chat ||
-      !props.message ||
-      !isEligibleForAdFilter(props.message) ||
-      !isHistoryMessage(props.chat.type, props.message)
-    ) {
-      return base;
-    }
-    const peerId = props.message.peerId ?? props.chat.peerId;
-    const groupedId = props.message.grouped_id ? String(props.message.grouped_id) : undefined;
-    if(isAdMessageExpanded(peerId, props.message.mid, groupedId)) {
-      return base;
-    }
-    return filterAdReplyMarkupRows(base, adFilterSettings(), {
-      peerId,
-      peerKind: resolveChatPeerKind(props.chat),
-      message: props.message
-    });
-  });
+  const rows = createMemo(() => filterReplyMarkupRows(props.rows));
 
   return (
     <ReplyMarkupLayout hidden={rows().length === 0}>

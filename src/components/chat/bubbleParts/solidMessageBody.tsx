@@ -1,8 +1,4 @@
 import type Chat from '@components/chat/chat';
-import {isHistoryMessage} from '@components/chat/chatType';
-import {resolveChatPeerKind} from '@components/chat/adFilterBubble';
-import {isEligibleForAdFilter, purifyMessageTextWithEntities} from '@lib/adFilter/engine';
-import {isAdMessageExpanded, useAdFilterSettings} from '@lib/adFilter/store';
 import {RichMessageBubble, RichMessageBubbleLayout} from '@components/chat/bubbles/richMessage';
 import {
   createMessageTextRevealCoordinator,
@@ -316,47 +312,12 @@ function SolidMessageBody(props: {
     return translated?.kind === 'rich' ? translated : undefined;
   });
 
-  const adFilterSettings = useAdFilterSettings();
-  let lastPurifiedText: string | undefined;
-  let purifyRevisionBump = 0;
-
-  const purifiedSourceText = createMemo(() => {
-    const snapshot = props.snapshot();
-    const base = sourceText();
-    if(
-      snapshot.richMessage ||
-      !props.chat ||
-      !isEligibleForAdFilter(snapshot.message) ||
-      !isHistoryMessage(props.chat.type, snapshot.message)
-    ) {
-      return base;
-    }
-
-    const peerId = snapshot.message.peerId ?? props.chat.peerId;
-    const groupedId = snapshot.message.grouped_id ? String(snapshot.message.grouped_id) : undefined;
-    if(isAdMessageExpanded(peerId, snapshot.message.mid, groupedId)) {
-      return base;
-    }
-
-    const result = purifyMessageTextWithEntities(base, adFilterSettings(), {
-      peerId,
-      peerKind: resolveChatPeerKind(props.chat),
-      message: snapshot.message
-    });
-    return result.mode === 'inline' ? result.text : base;
-  });
-
   const textSnapshot = createMemo(() => {
     const snapshot = props.snapshot();
     const translated = activeTextDisplay();
-    const source = snapshot.richMessage ? EMPTY_TEXT_WITH_ENTITIES : purifiedSourceText();
-    if(lastPurifiedText !== undefined && lastPurifiedText !== source.text) {
-      purifyRevisionBump++;
-    }
-    lastPurifiedText = source.text;
     return {
-      sourceRevision: snapshot.sourceRevision + purifyRevisionBump * 100000,
-      source,
+      sourceRevision: snapshot.sourceRevision,
+      source: snapshot.richMessage ? EMPTY_TEXT_WITH_ENTITIES : sourceText(),
       phase: snapshot.richMessage ? 'final' as const : snapshot.phase,
       display: translated
     };

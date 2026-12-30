@@ -4,6 +4,8 @@ import lottieLoader from '@lib/lottie/lottieLoader';
 import ButtonIcon from '@components/buttonIcon';
 import rootScope from '@lib/rootScope';
 import Row from '@components/rowTsx';
+import CheckboxFieldTsx from '@components/checkboxFieldTsx';
+import {adFilterEnabled, setAdFilterEnabled} from '@lib/adFilter/store';
 import {i18n, LangPackKey} from '@lib/langPack';
 import {SliderSuperTabConstructable, SliderSuperTabEventable} from '@components/sliderTab';
 import {AccountAuthorizations, Authorization, ConnectedBot} from '@layer';
@@ -40,6 +42,19 @@ import type {WalletStatus} from '@appManagers/appWalletManager';
 import bigInt from 'big-integer';
 import {splitGrams} from '@components/wallet/format';
 import {isWalletAvailable, isWalletReleased} from '@lib/wallet/release';
+
+export function AdFilterToggle() {
+  return (
+    <Row>
+      <Row.Icon icon="shield" />
+      <Row.CheckboxFieldToggle>
+        <CheckboxFieldTsx toggle checked={adFilterEnabled()} onChange={setAdFilterEnabled} />
+      </Row.CheckboxFieldToggle>
+      <Row.Title>{i18n('AdFilter.Title')}</Row.Title>
+      <Row.Subtitle>{i18n('AdFilter.LocalCopiesSubtitle')}</Row.Subtitle>
+    </Row>
+  );
+}
 
 /** 0.01 GRAM: below it the Money row shows no balance, as on iOS */
 const WALLET_BALANCE_SHOWN_FROM = 10_000_000;
@@ -252,7 +267,6 @@ const Settings = () => {
     makeSubTabConfig('data_transfer_filled', 'Transfers.Settings', hotReloadGuard.tabs.AppDownloadsTab, tab),
     makeSubTabConfig('cloud', 'Drive.Settings', hotReloadGuard.tabs.AppCloudDrivesTab, tab),
     makeSubTabConfig('tools', 'Tools.Title', hotReloadGuard.tabs.AppToolsTab, tab),
-    makeSubTabConfig('shield', 'AdFilter.Title', hotReloadGuard.tabs.AppAdFilterTab, tab),
     makeSubTabConfig('key_filled', 'AccountSettings.PrivacyAndSecurity', hotReloadGuard.tabs.AppPrivacyAndSecurityTab, tab),
     makeSubTabConfig('general_filled', 'Telegram.GeneralSettingsViewController', hotReloadGuard.tabs.AppGeneralSettingsTab, tab),
     makeSubTabConfig('limit_folders_filled', 'AccountSettings.Filters', hotReloadGuard.tabs.AppChatFoldersTab, tab),
@@ -456,6 +470,7 @@ const Settings = () => {
               </Row>
             )}
           </For>
+          <AdFilterToggle />
           <Row clickable={onDevicesClick}>
             <Row.Icon icon="devices_filled" />
             <Row.Title titleRight={<span>{authCount()}</span>} titleRightSecondary>

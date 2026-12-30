@@ -8,7 +8,7 @@
 - **老机型兼容**：`minSdk = 24`（Android 7.0+）；低于 API 26/29/33 的通知渠道、前台服务、权限全部做运行时版本判断降级；保留 `index.html` 旧浏览器提示页。
 - **Google Play 标准**：`compileSdk = 36`、`targetSdk = 36`、支持 AAB（`bundleRelease`）、无 `MANAGE_EXTERNAL_STORAGE`（使用 Scoped Storage + SAF + `FileProvider`）、声明 `foregroundServiceType="dataSync"` 与 `POST_NOTIFICATIONS`、公网强制 HTTPS（`network_security_config.xml` 仅放行 `127.0.0.1` 回环鉴权媒体代理）。
 - **手机 & 平板适配**：`supports-screens` 全覆盖、`resizeableActivity="true"`、`configChanges` 旋转/折叠屏不重载 WebView、Edge-to-Edge 安全区 + `IME` 软键盘联动、无悬停触控操作常驻显示。
-- **广告屏蔽与平滑升级**：内置与桌面端一致的轻量本地「广告屏蔽」（统一规则输入、自动行内净化与极简标记弹窗）；覆盖安装新版 APK 时自动刷新本地前端入口缓存，保持已有 Telegram / 光鸭登录态与本地数据不丢失。
+- **广告屏蔽与平滑升级**：内置与桌面端一致的轻量本地「广告屏蔽」（单开关，隐藏手动标记的普通消息及相同副本，保留官方赞助消息）；覆盖安装新版 APK 时自动刷新本地前端入口缓存，保持已有 Telegram / 光鸭登录态与本地数据不丢失。
 
 ## 桥接架构
 

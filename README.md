@@ -15,7 +15,7 @@
 下载时一并保存同名的 `.sha256` 文件。在 PowerShell 中进入下载目录，按实际文件名执行以下命令。校验失败时请勿运行。
 
 ```powershell
-$file = "tgwebk-0.2.30-x64-Folder-Portable.zip"
+$file = "tgwebk-0.3.0-x64-Folder-Portable.zip"
 $expected = ((Get-Content -LiteralPath "$file.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) { throw "校验失败" }
 ```
@@ -27,7 +27,7 @@ if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) { th
 - **下载与转存**　在传输设置中选择保存位置和传输方式，查看队列、取消任务或重试。支持下载后上传，部分任务可边下边传。详见[传输设置](desktop/DOWNLOADS.md)。
 - **光鸭云盘**　在「设置 → 网盘管理」登录，可浏览、预览、分享和转存文件。浏览器端需通过本机服务访问，纯静态托管无法调用本机云盘接口。
 - **视频工具**　在「工具 → yt-dlp」设置画质、字幕、命名和代理，选择本地、Telegram 或光鸭云盘作为目标。请仅处理你有权下载和转存的内容。
-- **本地广告过滤**　在「设置 → 广告屏蔽」添加关键词、域名或账号规则。可折叠或隐藏匹配消息，也可以查看原文或放行单个会话。规则不处理 Telegram 官方赞助消息。
+- **本地广告过滤**　在普通消息菜单中选择「标记为广告」。开启「设置 → 广告屏蔽」后，本机隐藏这条消息及相同副本。关闭后可查看原文或取消标记。Telegram 官方赞助消息不能标记，展示不受影响。
 
 ## Web development
 

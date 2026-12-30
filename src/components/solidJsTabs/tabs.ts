@@ -676,12 +676,6 @@ export const AppToolsTab =
     getComponentModule: () => import('@components/sidebarLeft/tabs/tools')
   });
 
-export const AppAdFilterTab =
-  scaffoldSolidJSTabEventable({
-    title: 'AdFilter.Title',
-    getComponentModule: () => import('@components/sidebarLeft/tabs/adFilter')
-  });
-
 export const AppDownloadsTab =
   scaffoldSolidJSTabEventable({
     title: 'Transfers.Settings',

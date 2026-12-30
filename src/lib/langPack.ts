@@ -305,8 +305,7 @@ namespace I18n {
         !langPack.strings.some(({key}) => key === 'Tools.YtDlpSiteCookieLogin') ||
         !langPack.strings.some(({key}) => key === 'Tools.YtDlpEnvironmentTab') ||
         !langPack.strings.some(({key}) => key === 'AdFilter.Title') ||
-        !langPack.strings.some(({key}) => key === 'AdFilter.RuleInputPlaceholder') ||
-        !langPack.strings.some(({key}) => key === 'AdFilter.Popup.SuggestedRules') ||
+        !langPack.strings.some(({key}) => key === 'AdFilter.LocalCopiesSubtitle') ||
         outdatedDriveAll || outdatedDriveTelegram;
 
       if(isZh) {

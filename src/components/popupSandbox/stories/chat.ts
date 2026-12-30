@@ -144,27 +144,6 @@ defineStories('Chat & moderation', [
     }
   },
   {
-    id: 'markAsAd',
-    title: 'Mark a channel message as an ad',
-    fixtureOnly: true,
-    open: async(ctx) => {
-      const {showMarkAsAdPopup} = await import('@components/popups/markAsAd');
-      const peerId = ctx.peer('channel');
-      showMarkAsAdPopup({
-        context: {
-          peerId,
-          peerKind: 'channel',
-          message: {
-            _: 'message',
-            mid: ctx.mid('channel'),
-            peerId,
-            message: 'Weekly news\nSpecial offer at https://promo.example.com from @example_shop'
-          }
-        }
-      });
-    }
-  },
-  {
     id: 'report/message',
     title: 'Report a message',
     managers: {

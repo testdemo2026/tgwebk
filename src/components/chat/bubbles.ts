@@ -44,14 +44,7 @@ import {SliceEnd} from '@helpers/slicedArray';
 import PeerTitle, {createPeerTitleElement} from '@components/peerTitle';
 import findUpClassName from '@helpers/dom/findUpClassName';
 import {applyBubbleAdFilterState} from '@components/chat/adFilterBubble';
-import {
-  clearExpandedAdMessages,
-  getAdFilterSettings,
-  isAdMessageExpanded,
-  subscribeAdFilterSettings,
-  subscribeAdMessageExpanded,
-  toggleAdMessageExpanded
-} from '@lib/adFilter/store';
+import {adFilterEnabled, adFilterIndex} from '@lib/adFilter/store';
 import {countFirstScreen, estimateBubbleHeight, FirstScreenPlace, getAlbumBubbleMessage, getBubbleHeightAtLeast, GetWidgetHeight, joinHistories, keepFrom, keepRange, measureTextWidth, MessageTextMetrics} from '@components/chat/firstScreenHistory';
 import findUpTag from '@helpers/dom/findUpTag';
 import {hideToast, toastNew} from '@components/toast';
@@ -955,8 +948,6 @@ export default class ChatBubbles {
   }} = {};
 
   private solidMessageBodies = new Map<HTMLElement, Map<number, SolidMessageBodyEntry>>();
-  private unsubAdFilter?: () => void;
-  private unsubAdFilterExpanded?: () => void;
   private pendingStreamedMessageUpdates = new Map<FullMid, Message.message>();
   /** an update of a bubble that came while its message was being rendered, the latest one (`safeRenderMessage`) */
   private pendingRerenders = new Map<FullMid, Omit<Parameters<ChatBubbles['safeRenderMessage']>[0], 'bubble'>>();
@@ -1088,7 +1079,7 @@ export default class ChatBubbles {
   private scrollableSize: {width: number, height: number};
   private saveReflowScrollDebounced: DebounceReturnType<ChatBubbles['saveReflowScroll']>;
   private appWindowUnsubs: (() => void)[] = [];
-  private disposeDirectionEffect: () => void;
+  private disposeSettingsEffects: () => void;
 
   private renderingMessages: Set<FullMid> = new Set();
   private setPeerCached: boolean;
@@ -1203,7 +1194,8 @@ export default class ChatBubbles {
 
     // --- scroll preservation across viewport reflows (window/PiP-window resize, PiP pop-in/out) ---
     this.saveReflowScrollDebounced = debounce(this.saveReflowScroll, 200, false, true);
-    this.disposeDirectionEffect = createRoot((dispose) => {
+    this.disposeSettingsEffects = createRoot((dispose) => {
+      createEffect(on([adFilterEnabled, adFilterIndex], () => this.refreshAdFilterBubbles(), {defer: true}));
       createEffect(on(I18n.isRTL, this.placeBubbleTimesAnew, {defer: true}));
       return dispose;
     });
@@ -2820,19 +2812,7 @@ export default class ChatBubbles {
       this.onSponsoredMessagesToggle(enabled);
     });
 
-    this.unsubAdFilter = subscribeAdFilterSettings(() => {
-      this.refreshAdFilterBubbles();
-    });
-
-    this.unsubAdFilterExpanded = subscribeAdMessageExpanded(() => {
-      this.refreshAdFilterBubbles();
-    });
-
     this.listenerSetter.add(rootScope)('settings_updated', ({key}) => {
-      if(key === 'settings' || key === 'settings.adFilter' || key.startsWith('settings.adFilter.')) {
-        this.refreshAdFilterBubbles();
-      }
-
       if(key === 'settings.emoji.big') {
         // const middleware = this.getMiddleware();
         const fullMids = this.getRenderedHistory('desc');
@@ -6858,12 +6838,8 @@ export default class ChatBubbles {
     this.destroyScrollable();
 
     this.listenerSetter.removeAll();
-    this.unsubAdFilter?.();
-    this.unsubAdFilter = undefined;
-    this.unsubAdFilterExpanded?.();
-    this.unsubAdFilterExpanded = undefined;
     this.appWindowUnsubs.forEach((unsub) => unsub());
-    this.disposeDirectionEffect();
+    this.disposeSettingsEffects();
     this.saveReflowScrollDebounced?.clearTimeout();
 
     this.lazyLoadQueue.clear();
@@ -6919,7 +6895,6 @@ export default class ChatBubbles {
     // }
 
     this.guestChatHintShown = false; // re-arm the guest-bot hint for the next chat-open (capped total by seenTooltips)
-    clearExpandedAdMessages(this.peerId);
     this.skippedMids.clear();
     this.dateMessages = {};
     this.bubbleGroups?.cleanup();
@@ -13408,37 +13383,16 @@ export default class ChatBubbles {
   private applyAdFilterToBubble(
     bubble: HTMLElement,
     message: MyMessage | AdminLog,
-    groupedMessages?: Message.message[],
-    settings?: ReturnType<typeof getAdFilterSettings>
+    groupedMessages?: Message.message[]
   ) {
-    if(!bubble || !message || !isMessage(message)) {
-      return;
-    }
-
-    const groupedId = message._ === 'message' && message.grouped_id ? String(message.grouped_id) : undefined;
-    const resolvedGroup = groupedMessages ?? (
-      message._ === 'message' && message.grouped_id ?
-        apiManagerProxy.getMessagesByGroupedId(message.grouped_id) :
-        undefined
-    );
-    const peerId = message.peerId ?? this.chat.peerId;
-
-    applyBubbleAdFilterState({
-      bubble,
-      chat: this.chat,
-      message,
-      groupedMessages: resolvedGroup,
-      settings,
-      isExpanded: isAdMessageExpanded(peerId, message.mid, groupedId),
-      onToggleExpand: () => {
-        toggleAdMessageExpanded(peerId, message.mid, groupedId);
-      }
-    });
+    if(!isMessage(message)) return;
+    const group = groupedMessages ?? (message._ === 'message' && message.grouped_id && adFilterEnabled() &&
+      adFilterIndex().copies.size ? apiManagerProxy.getMessagesByGroupedId(message.grouped_id) : undefined);
+    applyBubbleAdFilterState(bubble, this.chat.type, message, group);
   }
 
   private refreshAdFilterBubbles() {
     if(!this.bubbles) return;
-    const settings = getAdFilterSettings();
     for(const fullMid in this.bubbles) {
       const bubble = this.bubbles[fullMid];
       if(!bubble) continue;
@@ -13446,7 +13400,7 @@ export default class ChatBubbles {
       if(mid <= 0) continue;
       const message = this.chat.getMessageByPeer(peerId, mid) as MyMessage | undefined;
       if(!message) continue;
-      this.applyAdFilterToBubble(bubble, message, undefined, settings);
+      this.applyAdFilterToBubble(bubble, message);
     }
   }
 

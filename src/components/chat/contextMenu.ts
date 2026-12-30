@@ -59,11 +59,9 @@ import Icon from '@components/icon';
 import {ChatInputReplyTo} from '@components/chat/input';
 import {makeFullMid} from '@components/chat/bubbles';
 import AppStatisticsTab from '@components/sidebarRight/tabs/statistics';
-import {ChatType, isHistoryMessage} from './chatType';
-import {buildAdFilterMessageContext} from '@components/chat/adFilterBubble';
-import {findMarkedMessage, isEligibleForAdFilter} from '@lib/adFilter/engine';
-import {getAdFilterSettings, unmarkMessageAsAd} from '@lib/adFilter/store';
-import showMarkAsAdPopup from '@components/popups/markAsAd';
+import {ChatType} from '@components/chat/chatType';
+import {getAdMark} from '@lib/adFilter/engine';
+import {adFilterEnabled, adFilterIndex, setAdMark} from '@lib/adFilter/store';
 import {canEditMessageMediaWithEditor, getEditMediaLangKey} from './editMessageMedia';
 import {formatFullSentTime} from '@helpers/date';
 import showToggleReadDatePopup from '@components/popups/toggleReadDate';
@@ -1091,6 +1089,9 @@ export default class ChatContextMenu {
       }
     };
 
+    const adAction = !this.isSponsored && !this.chat.selection.isSelecting &&
+      getAdMark(this.chat.type, this.mainMessage, this.groupedMessages, rootScope.myId, adFilterIndex(), true);
+
     this.buttons = [this.createRateTranscriptionButton(), pollVoteRestrictionsButton, {
       // an anchored ephemeral message looks like any other, so the menu says first whose version
       // it is — above the choice to revert it (desktop's `InsertPollMenuLabel`, Android's hint)
@@ -1591,60 +1592,15 @@ export default class ChatContextMenu {
       notDirect: () => true,
       withSelection: true
     }, {
-      icon: 'ads',
-      text: 'AdFilter.Context.MarkAsAd',
+      icon: adAction && adAction.marked ? 'eye' : 'ads',
+      text: adAction && adAction.marked ? 'AdFilter.Context.UnmarkAd' : 'AdFilter.Context.MarkAsAd',
       onClick: () => {
-        if(!isEligibleForAdFilter(this.message)) return;
-        const groupedMessages = this.message.grouped_id ?
-          apiManagerProxy.getMessagesByGroupedId(this.message.grouped_id) :
-          undefined;
-        const mainMessage = groupedMessages?.length ? getMainGroupedMessage(groupedMessages) : this.message;
-        const context = buildAdFilterMessageContext({
-          chat: this.chat,
-          message: mainMessage,
-          groupedMessages
-        });
-        if(context) {
-          showMarkAsAdPopup({context});
-        }
+        if(!adAction) return;
+        void setAdMark(adAction.mark, !adAction.marked);
+        toastNew({langPackKey: adAction.marked ? 'AdFilter.ToastUnmarked' :
+          adFilterEnabled() ? 'AdFilter.ToastMarked' : 'AdFilter.ToastPaused'});
       },
-      verify: () => !this.isSponsored &&
-        !this.chat.selection.isSelecting &&
-        isEligibleForAdFilter(this.message) &&
-        isHistoryMessage(this.chat.type, this.message) &&
-        !findMarkedMessage(
-          getAdFilterSettings(),
-          this.message.peerId ?? this.peerId,
-          this.message,
-          this.message.grouped_id ? apiManagerProxy.getMessagesByGroupedId(this.message.grouped_id) : undefined
-        ),
-      notDirect: () => true
-    }, {
-      icon: 'eye',
-      text: 'AdFilter.Context.UnmarkAd',
-      onClick: () => {
-        if(!isEligibleForAdFilter(this.message)) return;
-        const groupedMessages = this.message.grouped_id ?
-          apiManagerProxy.getMessagesByGroupedId(this.message.grouped_id) :
-          undefined;
-        const mainMessage = groupedMessages?.length ? getMainGroupedMessage(groupedMessages) : this.message;
-        void unmarkMessageAsAd(
-          mainMessage.peerId ?? this.peerId,
-          mainMessage.mid,
-          mainMessage.grouped_id ? String(mainMessage.grouped_id) : undefined
-        );
-        toastNew({langPackKey: 'AdFilter.ToastUnmarked'});
-      },
-      verify: () => !this.isSponsored &&
-        !this.chat.selection.isSelecting &&
-        isEligibleForAdFilter(this.message) &&
-        isHistoryMessage(this.chat.type, this.message) &&
-        !!findMarkedMessage(
-          getAdFilterSettings(),
-          this.message.peerId ?? this.peerId,
-          this.message,
-          this.message.grouped_id ? apiManagerProxy.getMessagesByGroupedId(this.message.grouped_id) : undefined
-        ),
+      verify: () => !!adAction,
       notDirect: () => true
     }, {
       icon: 'lock',

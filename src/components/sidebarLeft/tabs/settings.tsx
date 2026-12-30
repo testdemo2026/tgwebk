@@ -1,11 +1,13 @@
-import {createSignal, For, onCleanup, onMount, Show} from 'solid-js';
+import {createMemo, createSignal, For, onCleanup, onMount, Show} from 'solid-js';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import lottieLoader from '@lib/lottie/lottieLoader';
 import ButtonIcon from '@components/buttonIcon';
 import rootScope from '@lib/rootScope';
 import Row from '@components/rowTsx';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
-import {adFilterEnabled, setAdFilterEnabled} from '@lib/adFilter/store';
+import {adFilterEnabled, getAccountAdMarks, setAdFilterEnabled, setAdMark} from '@lib/adFilter/store';
+import {toastNew} from '@components/toast';
+import limitSymbols from '@helpers/string/limitSymbols';
 import {i18n, LangPackKey} from '@lib/langPack';
 import {SliderSuperTabConstructable, SliderSuperTabEventable} from '@components/sliderTab';
 import {AccountAuthorizations, Authorization, ConnectedBot} from '@layer';
@@ -53,6 +55,54 @@ export function AdFilterToggle() {
       <Row.Title>{i18n('AdFilter.Title')}</Row.Title>
       <Row.Subtitle>{i18n('AdFilter.LocalCopiesSubtitle')}</Row.Subtitle>
     </Row>
+  );
+}
+
+export function MarkedAds() {
+  const [expanded, setExpanded] = createSignal(false);
+  const marks = createMemo(() => getAccountAdMarks(rootScope.myId));
+  let header: HTMLElement;
+  return (
+    <Show when={marks().length}>
+      <Row ref={(element) => header = element} clickable={() => setExpanded(!expanded())}>
+        <Row.Icon icon="ads" />
+        <Row.Title titleRight={<span>{marks().length}</span>} titleRightSecondary>
+          {i18n('AdFilter.MarkedAds')}
+        </Row.Title>
+        <Row.Subtitle>{i18n(expanded() ? 'AdFilter.RestoreSubtitle' : 'AdFilter.ExpandSubtitle')}</Row.Subtitle>
+      </Row>
+      <Show when={expanded()}>
+        <For each={marks()}>
+          {(mark) => {
+            // Only consult the local history mirror. A cold chat must still offer restoration.
+            const {peerId, mid} = mark;
+            const peer = apiManagerProxy.getPeer(peerId);
+            const name = peer?._ === 'user' ? [peer.first_name, peer.last_name].filter(Boolean).join(' ') :
+              peer && 'title' in peer ? peer.title : undefined;
+            const message = apiManagerProxy.getMessageFromStorage(apiManagerProxy.getHistoryMessagesStorage(peerId), mid);
+            const text = message?._ === 'message' && message.peerId === peerId &&
+              !message.entities?.some((entity) => entity._ === 'messageEntitySpoiler') && message.message?.trim();
+            const restoreLabel = i18n('AdFilter.NotAdHint');
+            return (
+              <Row noWrap clickable={(event) => {
+                const returnFocus = event.currentTarget === header.ownerDocument.activeElement;
+                const target = marks().length === 1 ? header.previousElementSibling?.querySelector('input') : header;
+                void setAdMark(mark, false);
+                if(returnFocus) target?.focus();
+                toastNew({langPackKey: 'AdFilter.ToastUnmarked'});
+              }}>
+                <Row.Title titleRight={<span class="primary">{restoreLabel}</span>}>
+                  <bdi>{name || String(peerId)}</bdi>
+                </Row.Title>
+                <Row.Subtitle>
+                  <bdi>{text ? limitSymbols(text, 60) : i18n('AdFilter.MessageNumberSubtitle', [String(mid)])}</bdi>
+                </Row.Subtitle>
+              </Row>
+            );
+          }}
+        </For>
+      </Show>
+    </Show>
   );
 }
 
@@ -471,6 +521,7 @@ const Settings = () => {
             )}
           </For>
           <AdFilterToggle />
+          <MarkedAds />
           <Row clickable={onDevicesClick}>
             <Row.Icon icon="devices_filled" />
             <Row.Title titleRight={<span>{authCount()}</span>} titleRightSecondary>

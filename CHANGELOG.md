@@ -29,7 +29,7 @@ Choose whether to upload after downloading or start while the video downloads. T
 
 #### More new things
 - In yt-dlp settings, choose default download quality, file names and transfer options. Site icons help you find saved logins.
-- On desktop and Android, choose **Mark as Ad** on a regular message. **Ad Filter** in Settings hides it and exact copies on this device. Telegram sponsored messages are unaffected.
+- On desktop and Android, choose **Mark as Ad** on a regular message. **Ad Filter** in Settings hides it and exact copies on this device. Tap **Undo** or open **Marked Ads** in Settings to restore a message. Telegram sponsored messages are unaffected.
 - After an update, the desktop and Android apps now load the new interface without requiring you to clear your login data.
 - Fast transfers from Telegram to Guangya Drive now slow down downloads when uploads fall behind, so less data waits to be sent.
 - An article's menu tells you which packs its custom emoji come from.

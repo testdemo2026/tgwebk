@@ -7,7 +7,7 @@ import showDeleteMessagesPopup from '@components/popups/deleteMessages';
 import showPinMessagePopup from '@components/popups/unpinMessage';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import showSendNowPopup from '@components/popups/sendNow';
-import {toastNew} from '@components/toast';
+import {toast, toastNew} from '@components/toast';
 import I18n, {i18n, LangPackKey} from '@lib/langPack';
 import findUpClassName from '@helpers/dom/findUpClassName';
 import {createRoot} from 'solid-js';
@@ -62,6 +62,7 @@ import AppStatisticsTab from '@components/sidebarRight/tabs/statistics';
 import {ChatType} from '@components/chat/chatType';
 import {getAdMark} from '@lib/adFilter/engine';
 import {adFilterEnabled, adFilterIndex, setAdMark} from '@lib/adFilter/store';
+import type {AdFilterMark} from '@lib/adFilter/types';
 import {canEditMessageMediaWithEditor, getEditMediaLangKey} from './editMessageMedia';
 import {formatFullSentTime} from '@helpers/date';
 import showToggleReadDatePopup from '@components/popups/toggleReadDate';
@@ -145,6 +146,23 @@ type ChatContextMenuButton = ButtonMenuItemOptions & {
   welcome?: true,
   localName?: 'views' | 'emojis' | 'sponsorInfo' | 'sponsorAdditionalInfo'
 };
+
+function showAdMarkToast(mark: AdFilterMark) {
+  const doc = getAppWindow().document;
+  const content = doc.createElement('span');
+  const undo = doc.createElement('a');
+  undo.href = '#';
+  undo.append(i18n('AdFilter.Undo'));
+  undo.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if(mark.accountId !== rootScope.myId) return;
+    void setAdMark(mark, false);
+    toastNew({langPackKey: 'AdFilter.ToastUnmarked'});
+  });
+  content.append(i18n(adFilterEnabled() ? 'AdFilter.ToastMarked' : 'AdFilter.ToastPaused'), ' ', undo);
+  toast(content, undefined, 6000);
+}
 
 export function getSponsoredMessageButtons(options: {
   message?: SponsoredMessage | MySponsoredPeer,
@@ -1597,8 +1615,8 @@ export default class ChatContextMenu {
       onClick: () => {
         if(!adAction) return;
         void setAdMark(adAction.mark, !adAction.marked);
-        toastNew({langPackKey: adAction.marked ? 'AdFilter.ToastUnmarked' :
-          adFilterEnabled() ? 'AdFilter.ToastMarked' : 'AdFilter.ToastPaused'});
+        if(adAction.marked) toastNew({langPackKey: 'AdFilter.ToastUnmarked'});
+        else showAdMarkToast(adAction.mark);
       },
       verify: () => !!adAction,
       notDirect: () => true

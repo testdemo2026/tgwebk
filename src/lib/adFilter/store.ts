@@ -12,6 +12,12 @@ function marks() {
   return appSettings.adFilter?.markedMessages || [];
 }
 
+export function getAccountAdMarks(accountId: PeerId) {
+  // Snapshot the identity for each action. Reconciliation may reuse a row's proxy after removal.
+  return marks().filter((mark) => mark && (mark.accountId === undefined || mark.accountId === accountId))
+  .map((mark) => ({...mark})).reverse();
+}
+
 export const adFilterIndex = createRoot(() => createMemo(() => indexMarks(marks())));
 
 function save(enabled: boolean, markedMessages: AdFilterMark[]) {
@@ -25,6 +31,8 @@ export function setAdFilterEnabled(enabled: boolean) {
 
 export function setAdMark(mark: AdFilterMark, marked: boolean) {
   const current = unwrap(marks());
-  const original = unwrap(mark);
-  return save(adFilterEnabled(), marked ? [...current, original] : current.filter((item) => item !== original));
+  const matches = (item: AdFilterMark) => item.accountId === mark.accountId && item.peerId === mark.peerId &&
+    item.mid === mark.mid && item.groupedId === mark.groupedId && item.fingerprint === mark.fingerprint;
+  if(current.some(matches) === marked) return Promise.resolve();
+  return save(adFilterEnabled(), marked ? [...current, unwrap(mark)] : current.filter((item) => !matches(item)));
 }

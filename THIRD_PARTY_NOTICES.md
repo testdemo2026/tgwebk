@@ -8,9 +8,9 @@
 
 0.2.29 使用了授权不同的组件。其[历史许可说明](https://github.com/testdemo2026/tgwebk/blob/c294a0338fa571d29e0f2fe5555b9b14056e5fab/THIRD_PARTY_NOTICES.md)仍适用于原有安装包。建议使用 0.2.30 或更新版本。
 
-## 0.3.0 发行内容
+## 0.3.1 发行内容
 
-[源码与构建说明](https://github.com/testdemo2026/tgwebk/tree/desktop-v0.3.0) · [Windows 打包](https://github.com/testdemo2026/tgwebk/blob/desktop-v0.3.0/desktop/MAINTENANCE.md) · [Android 构建](https://github.com/testdemo2026/tgwebk/blob/desktop-v0.3.0/android/README.md)
+[源码与构建说明](https://github.com/testdemo2026/tgwebk/tree/desktop-v0.3.1) · [Windows 打包](https://github.com/testdemo2026/tgwebk/blob/desktop-v0.3.1/desktop/MAINTENANCE.md) · [Android 构建](https://github.com/testdemo2026/tgwebk/blob/desktop-v0.3.1/android/README.md)
 
 | 组件 | 来源与声明 |
 | --- | --- |

@@ -494,6 +494,7 @@ const generated: GeneratedSettingsSearchData = {
     {id: 'AppSessionTab:Info', sectionId: 'AppSessionTab', kind: 'subsection', titleLangKey: 'Info'},
     {id: 'AppSessionTab:Online', sectionId: 'AppSessionTab', kind: 'row', titleLangKey: 'Online'},
     {id: 'AppSettingsTab:AccountSettings.Language', sectionId: 'AppSettingsTab', kind: 'row', titleLangKey: 'AccountSettings.Language'},
+    {id: 'AppSettingsTab:AdFilter.MarkedAds', sectionId: 'AppSettingsTab', kind: 'row', titleLangKey: 'AdFilter.MarkedAds'},
     {id: 'AppSettingsTab:AdFilter.Title', sectionId: 'AppSettingsTab', kind: 'toggle', titleLangKey: 'AdFilter.Title'},
     {id: 'AppSettingsTab:AskAQuestion', sectionId: 'AppSettingsTab', kind: 'row', titleLangKey: 'AskAQuestion'},
     {id: 'AppSettingsTab:Chat.Menu.SendGift', sectionId: 'AppSettingsTab', kind: 'row', titleLangKey: 'Chat.Menu.SendGift'},

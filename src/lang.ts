@@ -7771,6 +7771,13 @@ const lang = {
   'AdFilter.Context.UnmarkAd': 'Unmark as Ad',
   'AdFilter.ToastMarked': 'Message and exact copies hidden on this device',
   'AdFilter.ToastPaused': 'Marked. Turn on Ad Filter in Settings to hide copies.',
+  'AdFilter.MarkedAds': 'Marked Ads',
+  'AdFilter.MarkedAds.SearchKeywords': 'undo, unmark, restore message, not an ad',
+  'AdFilter.ExpandSubtitle': 'Review and restore marked messages',
+  'AdFilter.RestoreSubtitle': 'Choose a message to restore it and all exact copies',
+  'AdFilter.MessageNumberSubtitle': 'Message #%1$s',
+  'AdFilter.NotAdHint': 'Not an Ad',
+  'AdFilter.Undo': 'Undo',
   'AdFilter.ToastUnmarked': 'Ad mark removed'
 };
 
@@ -8544,6 +8551,13 @@ export const downloadsZh = {
   'AdFilter.Context.UnmarkAd': '取消广告标记',
   'AdFilter.ToastMarked': '已在本机隐藏这条消息及相同副本',
   'AdFilter.ToastPaused': '已标记，开启「广告屏蔽」后隐藏',
+  'AdFilter.MarkedAds': '已标记广告',
+  'AdFilter.MarkedAds.SearchKeywords': '撤销, 取消广告标记, 不是广告, 恢复消息',
+  'AdFilter.ExpandSubtitle': '查看并恢复误标的消息',
+  'AdFilter.RestoreSubtitle': '点选一条消息，同时恢复它和相同副本',
+  'AdFilter.MessageNumberSubtitle': '消息 #%1$s',
+  'AdFilter.NotAdHint': '不是广告',
+  'AdFilter.Undo': '撤销',
   'AdFilter.ToastUnmarked': '已取消广告标记'
 };
 

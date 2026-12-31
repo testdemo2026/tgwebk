@@ -1,10 +1,16 @@
-export type AdFilterMark = {
-  // Older versions only stored the location.
-  accountId?: PeerId,
+export type AdFilterLocation = {
   peerId: PeerId,
   mid: number,
   groupedId?: string,
-  fingerprint?: string
+  albumMids?: number[]
+};
+
+export type AdFilterMark = AdFilterLocation & {
+  // Older versions only stored the location.
+  accountId?: PeerId,
+  fingerprint?: string,
+  // Locations for review only. An edited copy must still match by content to be hidden.
+  copies?: AdFilterLocation[]
 };
 
 export type AdFilterSettings = {

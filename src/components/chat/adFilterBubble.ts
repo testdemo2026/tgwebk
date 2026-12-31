@@ -1,7 +1,7 @@
 import type {Message} from '@layer';
 import type {ChatType} from '@components/chat/chatType';
 import {getAdMark} from '@lib/adFilter/engine';
-import {adFilterEnabled, adFilterIndex} from '@lib/adFilter/store';
+import {adFilterEnabled, adFilterIndex, trackAdCopy} from '@lib/adFilter/store';
 import rootScope from '@lib/rootScope';
 
 export function applyBubbleAdFilterState(
@@ -10,7 +10,10 @@ export function applyBubbleAdFilterState(
   message: Message.message | Message.messageService,
   group?: Message.message[]
 ) {
-  const hidden = adFilterEnabled() && !!adFilterIndex().locations.size &&
-    getAdMark(type, message, group, rootScope.myId, adFilterIndex())?.marked;
-  bubble.classList.toggle('is-ad-filtered-hidden', !!hidden);
+  const result = adFilterEnabled() && adFilterIndex().locations.size ?
+    getAdMark(type, message, group, rootScope.myId, adFilterIndex()) : undefined;
+  if(result && (result.copy || !result.marked)) {
+    trackAdCopy(result.copy || result.mark, result.marked);
+  }
+  bubble.classList.toggle('is-ad-filtered-hidden', !!result?.marked);
 }

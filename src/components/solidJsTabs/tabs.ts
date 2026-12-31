@@ -306,6 +306,18 @@ export const AppChatAutomationTab =
 (AppChatAutomationTab as any).noSame = true;
 
 
+export const AppAdFilterTab =
+  scaffoldSolidJSTab({
+    title: 'AdFilter.Title',
+    getComponentModule: () => import('@components/sidebarLeft/tabs/adFilter')
+  });
+
+export const AppAdFilterMessagesTab =
+  scaffoldSolidJSTab<{peerId: PeerId}>({
+    title: 'AdFilter.MarkedAds',
+    getComponentModule: () => import('@components/sidebarLeft/tabs/adFilterMessages')
+  });
+
 export const AppKeyboardShortcutsTab =
   scaffoldSolidJSTab({
     title: 'KeyboardShortcuts.Title',

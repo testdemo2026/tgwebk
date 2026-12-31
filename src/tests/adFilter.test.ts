@@ -39,8 +39,11 @@ test('hidden links, buttons and attachment identities distinguish similar captio
 test('an album matches as a unit, regardless of the selected item', () => {
   const album = [message(1, {grouped_id: 'a'}), message(2, {grouped_id: 'a', message: '2'})];
   const index = indexMarks([mark(album[1], album)]);
+  expect([...index.locations.values()][0].albumMids).toEqual([1, 2]);
   const copies = [message(5, {grouped_id: 'b'}), message(6, {grouped_id: 'b', message: '2'})];
-  expect(getAdMark(ChatType.Chat, copies[0], copies.reverse(), 10, index).marked).toBe(true);
+  const result = getAdMark(ChatType.Chat, copies[0], copies.reverse(), 10, index);
+  expect(result.marked).toBe(true);
+  expect(result.copy.albumMids).toEqual([5, 6]);
   expect(getAdMark(ChatType.Chat, message(5), undefined, 10, index).marked).toBe(false);
   copies[0].message = '3';
   expect(getAdMark(ChatType.Chat, copies[1], copies, 10, index).marked).toBe(false);

@@ -71,3 +71,34 @@ test('immediate undo restores exact copies without switching filtering off', asy
   expect(action(12).marked).toBe(false);
   expect(appSettings.adFilter.enabled).toBe(true);
 });
+
+test('observed copies are batched, isolated by source and removed on edit or restore', async() => {
+  const msg = {_: 'message', peerId: -10, mid: 1, pFlags: {}, message: 'test copy'} as Message.message;
+  const mark = getAdMark(ChatType.Chat, msg, undefined, 7, adFilterIndex(), true).mark;
+  setAppSettingsSilent('adFilter', {enabled: true, markedMessages: [mark]});
+  const index = adFilterIndex();
+  const bubble = document.createElement('div');
+  const render = (peerId: PeerId, message = msg.message) =>
+    applyBubbleAdFilterState(bubble, ChatType.Chat, {...msg, peerId, message});
+  const save = vi.mocked(rootScope.managers.appStateManager.setByKey);
+  save.mockClear();
+  render(-20);
+  render(-20);
+  render(-30);
+  await Promise.resolve();
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(adFilterIndex()).toBe(index);
+  expect(getAccountAdMarks(7)[0].copies.map(({peerId}) => peerId)).toEqual([-20, -30]);
+  expect(JSON.stringify(appSettings.adFilter)).not.toContain(msg.message);
+  expect(getAccountAdMarks(8)).toEqual([]);
+  render(-20);
+  await Promise.resolve();
+  expect(save).toHaveBeenCalledTimes(1);
+  render(-20, 'edited');
+  expect(bubble.classList.contains('is-ad-filtered-hidden')).toBe(false);
+  await Promise.resolve();
+  expect(getAccountAdMarks(7)[0].copies.map(({peerId}) => peerId)).toEqual([-30]);
+  render(-40);
+  await setAdMark(mark, false);
+  expect(getAccountAdMarks(7)).toEqual([]);
+});

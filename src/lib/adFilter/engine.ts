@@ -1,7 +1,7 @@
 import sha256 from '@cryptography/sha256';
 import type {Message} from '@layer';
 import {ChatType, isHistoryMessage} from '@components/chat/chatType';
-import type {AdFilterMark} from '@lib/adFilter/types';
+import type {AdFilterLocation, AdFilterMark} from '@lib/adFilter/types';
 
 type Candidate = Message.message | Message.messageService;
 
@@ -48,7 +48,7 @@ function fingerprint(messages: Message.message[]) {
   return sha256(encodeURIComponent(JSON.stringify(parts)), 'hex');
 }
 
-function locationKey({peerId, mid, groupedId}: AdFilterMark) {
+export function locationKey({peerId, mid, groupedId}: AdFilterLocation) {
   return groupedId ? peerId + ':g:' + groupedId : peerId + ':m:' + mid;
 }
 
@@ -87,10 +87,9 @@ export function getAdMark(
   if(!forMenu && !index.copies.size) return;
 
   // Never match one item of an album to a standalone post.
-  if(!message.grouped_id || messages.length > 1) {
-    const ordered = messages.length > 1 ? messages.slice().sort((a, b) => a.mid - b.mid) : messages;
-    mark.fingerprint = fingerprint(ordered);
-  }
+  const album = messages.length > 1 && messages.slice().sort((a, b) => a.mid - b.mid);
+  if(!message.grouped_id || album) mark.fingerprint = fingerprint(album || messages);
   const copy = mark.fingerprint && index.copies.get(accountId + ':' + mark.fingerprint);
-  return copy ? {marked: true, mark: copy} : {marked: false, mark};
+  if(album && (forMenu || copy)) mark.albumMids = album.map(({mid}) => mid);
+  return copy ? {marked: true, mark: copy, copy: mark} : {marked: false, mark};
 }

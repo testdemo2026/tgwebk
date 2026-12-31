@@ -1,6 +1,9 @@
 const {contextBridge, ipcRenderer} = require('electron');
 
 if(process.isMainFrame) {
+  if(process.argv.includes('--verify-portable-login')) {
+    contextBridge.exposeInMainWorld('reportPortableLogin', (ok) => ipcRenderer.send('portable-login-result', ok === true));
+  }
   contextBridge.exposeInMainWorld('guangya', (key, args, bytes) => ipcRenderer.invoke('guangya', key, args, bytes));
   contextBridge.exposeInMainWorld('desktopMediaViewer', {
     enabled: true,

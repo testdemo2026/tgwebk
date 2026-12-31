@@ -49,6 +49,8 @@ gradle -p android bundleRelease --no-daemon
 node android/scripts/verify-apk.mjs
 ```
 
+与桌面版一起发布及在指定设备上保留数据升级，参见[发布命令](../desktop/MAINTENANCE.md#发布命令windowspowershell-72)。
+
 ## 正式上架 Google Play 前需补充
 
 1. 设置正式签名密钥环境变量：`RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`。

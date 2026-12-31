@@ -1,6 +1,7 @@
 param(
   [Parameter(Mandatory)][string]$Archive,
-  [Parameter(Mandatory)][string]$Version
+  [Parameter(Mandatory)][string]$Version,
+  [string]$CompareFolder
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -14,8 +15,8 @@ try {
     if(!$name.StartsWith($root, [StringComparison]::Ordinal)) { throw "Unexpected root in ZIP: $name" }
     $path = $name.Substring($root.Length)
     if(!$path) { continue }
-    if($names.ContainsKey($path) -or $path -match '(^|/)(\.{1,2}|Login|Data|Cache|Transfers|Downloads|Logs|TWeb Desktop Data|__desktop_regression__|\.env[^/]*)(/|$)|\.(log|dmp|map|session|sqlite)$|:|^/') {
-      throw "Rebuild from a clean runtime. Unsafe or duplicate ZIP entry: $path"
+    if($names.ContainsKey($path) -or $path -match '(^|/)(\.{1,2}|Login|Data|Cache|Transfers|Downloads|Logs|dev-data|TWeb Desktop Data|__desktop_regression__|\.env[^/]*)(/|$)|\.(log|dmp|map|session|sqlite.*|pfx|p12|key|pem|jks|keystore)$|:|^/') {
+      throw 'Rebuild from a clean runtime. Unsafe or duplicate ZIP entry'
     }
     $names[$path] = $entry
   }
@@ -25,6 +26,24 @@ try {
   [IO.Compression.ZipFileExtensions]::ExtractToFile($names['resources/app.asar'], $temp, $true)
   node (Join-Path $PSScriptRoot 'verify-asar.cjs') $temp $Version
   if($LASTEXITCODE -ne 0) { throw 'Invalid app.asar in release ZIP' }
+  if ($CompareFolder) {
+    $files = 0
+    foreach ($item in Get-ChildItem -LiteralPath $CompareFolder -Force -Recurse) {
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected runtime link' }
+      if ($item.PSIsContainer) { continue }
+      $relative = [IO.Path]::GetRelativePath($CompareFolder, $item.FullName).Replace('\','/')
+      $entry = $names[$relative]
+      if (!$entry -or $item.Length -ne $entry.Length) { throw 'Runtime mismatch' }
+      $stream = $entry.Open()
+      try {
+        if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath $item.FullName).Hash) {
+          throw 'Runtime digest mismatch'
+        }
+      } finally { $stream.Dispose() }
+      $files++
+    }
+    if ($files -ne @($zip.Entries | Where-Object Name).Count) { throw 'Incomplete runtime' }
+  }
 } finally {
   $zip.Dispose()
   Remove-Item -LiteralPath $temp -Force

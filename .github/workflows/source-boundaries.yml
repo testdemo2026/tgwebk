@@ -26,7 +26,7 @@ jobs:
         if: github.event_name == 'pull_request' || github.event.before != '0000000000000000000000000000000000000000'
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-      - run: pnpm exec vitest run src/tests/popupSandboxCoverage.test.ts src/tests/popupSandboxLiveManagers.test.ts src/tests/widgetContentPolicy.test.ts src/tests/widgetGate.test.ts src/tests/chatInputEditorRichButtons.test.ts src/tests/managersBeforeAwaitRule.test.ts src/tests/getStreamDeviceFallback.test.ts
+      - run: pnpm exec vitest run src/tests/popupSandboxCoverage.test.ts src/tests/popupSandboxLiveManagers.test.ts src/tests/widgetContentPolicy.test.ts src/tests/widgetGate.test.ts src/tests/chatInputEditorRichButtons.test.ts src/tests/managersBeforeAwaitRule.test.ts src/tests/getStreamDeviceFallback.test.ts src/tests/verifyRestoredLogin.test.ts
 
       - uses: actions/setup-python@v5
         with:
@@ -44,4 +44,4 @@ jobs:
         with:
           node-version: 24
       - run: npm --prefix desktop ci --ignore-scripts --no-audit --no-fund
-      - run: node --test desktop/tests/release.test.cjs
+      - run: node --test desktop/tests/release.test.cjs desktop/tests/upgrade.test.cjs

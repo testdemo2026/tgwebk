@@ -3,14 +3,27 @@ const path = require('node:path');
 const rootRequire = createRequire(path.resolve(__dirname, '../../package.json'));
 const {_electron} = rootRequire('@playwright/test');
 const assert = require('node:assert/strict');
-const {existsSync, mkdirSync, readFileSync, realpathSync} = require('node:fs');
+const {cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync} = require('node:fs');
 
 (async() => {
   const env = {...process.env};
   delete env.ELECTRON_RUN_AS_NODE;
   const packaged = process.argv.includes('--packaged');
   const folder = process.argv.includes('--folder');
-  const folderRoot = process.env.TWEB_SMOKE_FOLDER || path.resolve(__dirname, `../release/tgwebk-${require('../package.json').version}-Portable`);
+  const source = process.env.TWEB_SMOKE_FOLDER || path.resolve(__dirname, `../release/tgwebk-${require('../package.json').version}-Portable`);
+  const folderRoot = folder ? mkdtempSync(path.join(require('node:os').tmpdir(), 'tgwebk-smoke-')) : source;
+  if(folder) {
+    // The release folder must remain pristine for migration. Never run smoke on a real profile.
+    process.once('exit', () => rmSync(folderRoot, {recursive: true, force: true}));
+    cpSync(source, folderRoot, {recursive: true, filter(file) {
+      const info = lstatSync(file);
+      if(info.isSymbolicLink() || (info.isDirectory() && file !== source &&
+        !['locales', 'resources'].includes(path.relative(source, file).split(path.sep)[0]))) {
+        throw Error('Smoke requires a clean portable build');
+      }
+      return true;
+    }});
+  }
   const electron = await _electron.launch({
     executablePath: folder ? path.join(folderRoot, 'tgwebk.exe') : packaged ? path.resolve(__dirname, '../release/win-unpacked/tgwebk.exe') : require('electron'),
     args: packaged || folder ? [] : [path.resolve(__dirname, '..')],

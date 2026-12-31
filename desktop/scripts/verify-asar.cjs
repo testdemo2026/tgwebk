@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const [, , file, version] = process.argv;
 const entries = new Set(asar.listPackage(file).map((name) => name.replaceAll('\\', '/').replace(/^\//, '')));
 for(const path of entries) {
-  assert.doesNotMatch(path, /(^|\/)(\.{1,2}|\.env[^/]*|__desktop_regression__|Login|Data|Cache|Transfers|Downloads|TWeb Desktop Data|Logs)(\/|$)|\.(map|log|dmp|session|sqlite)$/i,
-    'Remove private or development files from app.asar before packaging. Found ' + path);
+  assert.ok(!/(^|\/)(\.{1,2}|\.env[^/]*|__desktop_regression__|Login|Data|Cache|Transfers|Downloads|TWeb Desktop Data|Logs|dev-data)(\/|$)|\.(map|log|dmp|session|sqlite.*|pfx|p12|pem|key|jks|keystore)$/i.test(path),
+    'Remove private or development files from app.asar before packaging.');
 }
 for(const path of ['web/index.html', 'main.cjs', 'drive/LICENSE', 'package.json']) {
   assert.ok(entries.has(path), 'Missing app.asar entry ' + path);

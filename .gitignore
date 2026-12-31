@@ -32,6 +32,12 @@ archive.zip
 *.sqlite*
 *.log
 *.dmp
+tgwebk-*-Portable/
+tgwebk-*-Portable.zip*
+*.apk
+*.apk.sha256
+*.aab
+.upgrade-*
 Login/
 /Data/
 /Downloads/

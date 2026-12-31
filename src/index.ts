@@ -7,6 +7,7 @@
 import '@helpers/dom/previewUnfreeze';
 import '@helpers/dom/previewRaf';
 import App from '@config/app';
+import verifyRestoredLogin from '@helpers/verifyRestoredLogin';
 import blurActiveElement from '@helpers/dom/blurActiveElement';
 import {IS_STICKY_INPUT_BUGGED} from '@helpers/dom/fixSafariStickyInputFocusing';
 import loadFonts from '@helpers/dom/loadFonts';
@@ -486,7 +487,10 @@ if(import.meta.env.DEV || import.meta.env.VITE_PREVIEW) {
   // If this value is cached, and a different tab locks/unlocks, we'll see the wrong state of the app.
   await preventCrossTabDynamicImportDeadlock();
 
+  const reportLogin = (window as Window & {reportPortableLogin?: (ok: boolean) => void}).reportPortableLogin;
+  let requiredUnlock = false;
   await PasscodeLockScreenController.waitForUnlock(async() => {
+    requiredUnlock = true;
     const settings = await commonStateStorage.get('settings');
     settings && setAppSettingsSilent(settings);
     themeController.setThemeListener();
@@ -731,6 +735,13 @@ if(import.meta.env.DEV || import.meta.env.VITE_PREVIEW) {
       pageChatsEl.classList.remove('main-screen-enter', 'main-screen-entering');
     } else {
       await bootstrapIm();
+    }
+
+    // Only a restored session can acknowledge an upgrade. Never rely on cached chat rows alone.
+    if(reportLogin && !requiredUnlock && !webAuthImport) {
+      void verifyRestoredLogin(rootScope.managers, () =>
+        !!rootScope.myId && !PasscodeLockScreenController.getIsLocked() && !singleInstance.deactivatedReason
+      ).then(reportLogin, () => reportLogin(false));
     }
   }
 });

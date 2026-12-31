@@ -36,6 +36,8 @@ if($Zip) {
   $archive = Join-Path $releaseRoot "tgwebk-$version-x64-Folder-Portable.zip"
   Compress-Archive -LiteralPath $folder -DestinationPath $archive -CompressionLevel Optimal -Force
   & (Join-Path $PSScriptRoot 'verify-package.ps1') -Archive $archive -Version $version
+  $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+  [IO.File]::WriteAllText("$archive.sha256", "$hash  $([IO.Path]::GetFileName($archive))" + [char]10)
   Write-Output "ZIP: $archive"
 }
 Write-Output "Portable folder: $folder"

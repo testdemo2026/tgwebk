@@ -70,7 +70,7 @@ node desktop/scripts/smoke.cjs --folder
 npm --prefix desktop run test:regression
 ```
 
-`dist` 会重新生成图标和前端，再创建全新的版本目录及 ZIP。同版本目录已存在时会拒绝覆盖，
+`dist` 会先安装本仓库的 Git 防泄漏钩子，再生成图标、前端、全新的版本目录、ZIP 和 SHA-256。冒烟测试在临时副本中运行。同版本目录已存在时会拒绝覆盖，
 应先将已有目录改名或移走，保留其中数据。不要直接压缩已经登录的程序目录来发布。
 顺序应为先生成干净发行 ZIP，再运行会创建本地数据和下载文件的测试。
 
@@ -83,7 +83,28 @@ npm --prefix desktop run test:regression
 2. 完成上述验证，检查 ZIP 条目不含运行数据、环境文件、日志或测试临时目录。
 3. 为实际要上传的 ZIP 计算 SHA-256；若包内说明文档或其他字节变动，必须重新计算。
 4. 核对远端 `main`、待发布提交和 CI 结果，确认许可说明随包分发。
-5. 获用户明确授权后可代为发布。桌面版标签采用 `desktop-v<版本>`，Release 附件为干净 ZIP 和摘要文件，发布前核对大小及 SHA-256。
+5. 发布使用 `desktop-v<版本>` 标签。把标签推至已通过 CI 的 `main` 提交后，使用以下命令完成发布与本机升级。
+
+### 发布命令（Windows，PowerShell 7.2+）
+
+按 [Android 构建说明](../android/README.md) 同步同一版前端并构建 Debug APK。设置 `ANDROID_HOME`。发布凭据仅从进程环境中的 `GH_TOKEN`、`GITHUB_TOKEN` 或 `GITHUB_API_KEY` 取得。
+
+```powershell
+# 核验主分支、标签、CI、干净的便携目录、ZIP 和 APK，上传并验证草稿附件，公开发行后自动升级本机
+npm --prefix desktop run release -- -Publish
+
+# 如果已通过其他方式发布，核对四个附件后只执行本机升级
+npm --prefix desktop run release
+
+# 只核对发行包及远端 SHA-256，不启动程序或修改数据
+npm --prefix desktop run release:check
+```
+
+指定已授权的安卓设备时，在发布或本机升级命令末尾附加 `-AndroidSerial <设备序列号>`（无其他参数时先加 `--`）。只对已安装的应用执行 `adb install -r`，由系统验证签名兼容性，启动后等待调试版的本地登录回执。默认只处理本机 APK。
+
+脚本请求旧版正常退出，离线复制六个资料目录并重建联接，逐文件核对内容、大小和时间。新版须以原会话完成首次同步并连续三次通过联网和聊天列表检查。90 秒内未收到本次启动的回执、出现多个旧版、目标已有资料或数据比对失败时，保留旧版及已有副本。先排查原因，保留失败副本，使用从已核验 ZIP 解压的全新目录重试。成功后将旧便携目录和旧发行文件移入回收站。
+
+新克隆可在首次提交前运行 `node desktop/scripts/private-files.cjs install`。已有自定义钩子时安装会停止，脚本不会覆盖它们。钩子检查敏感路径和常见密钥格式，推送前逐提交检查，仍需审阅差异。
 
 已发布的旧版本和附件保留原样，不用新的构建覆盖历史附件。
 GitHub 认证交给系统凭据管理器，不在脚本、文档、远程 URL 或提交中写入令牌。

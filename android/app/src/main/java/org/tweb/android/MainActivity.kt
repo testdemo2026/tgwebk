@@ -318,7 +318,23 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(bridge, WebBridge.JS_NAME)
 
         val deviceForm = detectDeviceForm()
-        val bootstrapJs = WebBridge.bootstrapScript(deviceForm, mediaServer.port, mediaServer.authToken)
+        var bootstrapJs = WebBridge.bootstrapScript(deviceForm, mediaServer.port, mediaServer.authToken)
+        // Only the debug APK can return a one-use local acknowledgement to adb run-as.
+        val probe = intent.getStringExtra("verify_upgrade")
+        if (BuildConfig.DEBUG && probe != null && probe.matches(Regex("[a-f0-9]{32}")) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            var reported = false
+            WebViewCompat.addWebMessageListener(webView, "upgradeResult", setOf(appOrigin)) { _, message, _, mainFrame, _ ->
+                if (mainFrame && !reported) {
+                    reported = true
+                    if (message.data == "ready") {
+                        runCatching { java.io.File(cacheDir, ".upgrade-receipt").writeText(probe) }
+                    }
+                }
+            }
+            bootstrapJs += "\nif (window.upgradeResult) window.reportPortableLogin = function(ok) {" +
+                "window.upgradeResult.postMessage(ok === true ? 'ready' : 'failed'); };"
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(webView, bootstrapJs, setOf(appOrigin))
         }

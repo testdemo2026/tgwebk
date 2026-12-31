@@ -20,6 +20,8 @@ protocol.registerSchemesAsPrivileged([{
 }]);
 
 const development = !app.isPackaged && process.argv.includes('--dev');
+const upgradeId = app.isPackaged && app.commandLine.getSwitchValue('verify-upgrade');
+const verifyingUpgrade = /^[a-f0-9]{32}$/.test(upgradeId);
 const entry = development ? devUrl(process.env.TWEB_DESKTOP_URL || 'http://localhost:9101/') : 'tweb://app/';
 const origin = new URL(entry).host;
 const scheme = new URL(entry).protocol;
@@ -115,7 +117,11 @@ function createWindow() {
     minHeight: 560,
     backgroundColor: '#ffffff',
     show: false,
-    webPreferences: {preload: path.join(__dirname, 'downloads-preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, spellcheck: false}
+    webPreferences: {
+      preload: path.join(__dirname, 'downloads-preload.cjs'), nodeIntegration: false, contextIsolation: true,
+      sandbox: true, webSecurity: true, spellcheck: false,
+      additionalArguments: verifyingUpgrade ? ['--verify-portable-login'] : []
+    }
   });
   mainWindow.on('page-title-updated', (event, title) => {
     event.preventDefault();
@@ -530,6 +536,15 @@ if(!app.requestSingleInstanceLock()) {
     const folders = downloadFolders();
     const fromApp = (event) => mainWindow && event.sender === mainWindow.webContents &&
       event.senderFrame === mainWindow.webContents.mainFrame && isAppUrl(event.senderFrame.url);
+    if(verifyingUpgrade) {
+      ipcMain.once('portable-login-result', (event, success) => {
+        if(!fromApp(event) || success !== true) return;
+        // Only the launcher knows the fresh filename. No session or account data leaves the app.
+        try {
+          writeFileSync(path.join(storage.root, '.upgrade-' + upgradeId), String(process.pid), {flag: 'wx'});
+        } catch{ /* no receipt means the launcher must preserve the old installation */ }
+      });
+    }
     ipcMain.handle('portable-storage', (event, action, category) => {
       if(!fromApp(event)) throw Error('Invalid window');
       return require('./portable/usage.cjs')(storage, media, action, category, mainWindow, ytdlpService);

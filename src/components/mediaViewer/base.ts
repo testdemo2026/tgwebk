@@ -88,6 +88,7 @@ import snapshotRenderedMedia, {copyRenderedImage, RenderedMedia} from '@componen
 import createViewerFocusTrap from '@components/mediaViewer/viewerFocusTrap';
 import getMediaViewerDocumentSize from '@components/mediaViewer/documentSize';
 import getShownVideo from '@components/mediaViewer/shownVideo';
+import type VideoFeed from '@components/mediaViewer/videoFeed';
 import createSlideMenu from '@components/mediaViewer/slideMenu';
 import getDocumentURL from '@appManagers/utils/docs/getDocumentURL';
 import choosePhotoSize from '@appManagers/utils/photos/choosePhotoSize';
@@ -281,6 +282,22 @@ export default class AppMediaViewerBase<
   protected disposeSolid?: () => void;
 
   protected videoPlayer: VideoPlayer;
+  protected videoFeed?: VideoFeed;
+
+  protected syncFeedPlayer() {
+    const feed = this.videoFeed;
+    if(this.videoPlayer) {
+      this.videoPlayer.videoFeed = feed && {host: this.wholeDiv, bookmark: () => feed.toggleBookmark()};
+    }
+  }
+
+  protected feedBlocked() {
+    const doc = this.wholeDiv.ownerDocument;
+    return this.closing || this.isZooming || this.isZoomingNow || contextMenuController.isOpened() ||
+      (!this.viewerWindowHandle && overlayCounter.overlaysActive > this.viewerDepth) ||
+      this.videoPlayer?.inPip || (!!doc.pictureInPictureElement && doc.pictureInPictureElement === this.videoPlayer?.video) ||
+      this.wholeDiv.classList.contains('hide-caption');
+  }
   /** Hides the desktop ⋮ while none of its actions is offered: call once what their `verify` reads has changed */
   protected updateMoreMenu: () => void = noop;
   // * the menus' slide: what an action only a menu has acts on is `getMenuTarget()`
@@ -557,7 +574,8 @@ export default class AppMediaViewerBase<
         cancelEvent(e);
         if(this.setMoverPromise) return;
 
-        this.listLoader.go(moveLength);
+        if(this.videoFeed) this.videoFeed.step(moveLength);
+        else this.listLoader.go(moveLength);
       });
     });
 
@@ -578,6 +596,16 @@ export default class AppMediaViewerBase<
     // ! cannot use the function because it'll cancel slide event on touch devices
     // attachClickEvent(this.wholeDiv, this.onClick);
     this.wholeDiv.addEventListener('click', this.onClick);
+    this.wholeDiv.addEventListener('wheel', (event) => {
+      const feed = this.videoFeed;
+      if(!feed || this.feedBlocked() || event.ctrlKey || event.metaKey || event.altKey ||
+        (event.target as HTMLElement).closest('.ckin__controls, .media-viewer-caption, .media-viewer-topbar, .btn-menu, .zoom-container')) return;
+      cancelEvent(event);
+      event.stopImmediatePropagation();
+      if(Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      const step = feed.wheel(event);
+      if(step) feed.step(step);
+    }, {capture: true, passive: false});
 
     this.listLoader.onJump = (item, older) => {
       if(older) this.onNextClick(item);
@@ -620,7 +648,7 @@ export default class AppMediaViewerBase<
       onReset: this.onSwipeReset,
       onFirstSwipe: this.onSwipeFirst as any,
       onSwipe: (xDiff, yDiff, e, cancelDrag) => {
-        if(isFullScreen(this.wholeDiv.ownerDocument)) {
+        if(!this.videoFeed && isFullScreen(this.wholeDiv.ownerDocument)) {
           return;
         }
 
@@ -639,6 +667,13 @@ export default class AppMediaViewerBase<
         }
 
         const isHorizontal = Math.abs(xDiff) >= Math.abs(yDiff);
+        if(this.videoFeed) {
+          if(e.type === 'touchmove' && !isHorizontal && Math.abs(yDiff) > Math.min(85, this.viewerSize.height * .12)) {
+            this.videoFeed.step(yDiff < 0 ? 1 : -1);
+            return true;
+          }
+          return false;
+        }
         if(isHorizontal) {
           const percents = Math.abs(xDiff) / this.viewerSize.width;
           if(percents > .2 || Math.abs(xDiff) > 125) {
@@ -663,6 +698,7 @@ export default class AppMediaViewerBase<
       },
       onZoom: this.onZoom,
       onDoubleClick: ({centerX, centerY}) => {
+        if(this.videoFeed && !this.isZooming) return;
         // Native Telegram Android: double-tapping left/right half of a video seeks -10s/+10s
         // instead of zooming the video 3x; photos keep double-tap zoom.
         if(IS_TOUCH_SUPPORTED && this.videoPlayer && !this.isZooming) {
@@ -684,7 +720,8 @@ export default class AppMediaViewerBase<
       },
       verifyTouchTarget: (e) => {
         // * Fix for seek input
-        if(isFullScreen(this.wholeDiv.ownerDocument) ||
+        if((!this.videoFeed && isFullScreen(this.wholeDiv.ownerDocument)) ||
+          (this.videoFeed && (findUpClassName(e.target, 'video-feed-rail') || (e.type === 'wheel' && !(e as WheelEvent).ctrlKey && !this.isZooming))) ||
           (this.isDetachedWindow && e.type === 'wheel' && !(e as WheelEvent).ctrlKey && !(e as WheelEvent).metaKey &&
             findUpClassName(e.target, 'ckin__player')) ||
           findUpAsChild(e.target as HTMLElement, this.zoomElements.container) ||
@@ -1595,6 +1632,20 @@ export default class AppMediaViewerBase<
     }
 
     const key = e.key;
+    if(this.videoFeed && key.startsWith('Arrow')) {
+      if(this.feedBlocked() || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey ||
+        (e.target as HTMLElement).closest?.('input, textarea, select, [role="slider"], [contenteditable="true"]')) return;
+      cancelEvent(e);
+      if(key === 'ArrowUp' || key === 'ArrowDown') {
+        this.videoFeed.step(key === 'ArrowDown' ? 1 : -1);
+      } else {
+        const video = this.getShownVideo();
+        if(video && Number.isFinite(video.duration)) {
+          video.currentTime = clamp(video.currentTime + (key === 'ArrowRight' ? 5 : -5), 0, video.duration);
+        }
+      }
+      return;
+    }
     // The window player owns the unmodified arrows. Alt+arrows still page through the album.
     if(this.isDetachedWindow && this.videoPlayer && this.windowToolsEnabled && !e.altKey && !e.ctrlKey && !e.metaKey &&
       (key === 'ArrowLeft' || key === 'ArrowRight')) return;
@@ -1872,7 +1923,10 @@ export default class AppMediaViewerBase<
     let left: number;
     let top: number;
 
-    if(wasActive) {
+    if(wasActive && this.videoFeed) {
+      left = containerRect.left;
+      top = fromRight === 1 ? this.viewerSize.height : -containerRect.height;
+    } else if(wasActive) {
       // * the next one comes in from the inline end
       left = (fromRight === 1) !== isDocumentRTL() ? this.viewerSize.width : -containerRect.width;
       top = containerRect.top;
@@ -2390,7 +2444,7 @@ export default class AppMediaViewerBase<
   protected removeCenterFromMover(mover: HTMLElement) {
     if(mover.classList.contains('center')) {
       // const rect = mover.getBoundingClientRect();
-      const rect = this.content.media.getBoundingClientRect();
+      const rect = (this.videoFeed ? mover : this.content.media).getBoundingClientRect();
       // Suppress the transform jump from .center anchor to target rect: set
       // transition inline for this reflow, then clear so the subsequent close
       // animation (scaled transform in setMoverToTarget) animates normally.
@@ -2403,7 +2457,7 @@ export default class AppMediaViewerBase<
     }
   }
 
-  protected moveTheMover(mover: HTMLElement, toLeft = true) {
+  protected moveTheMover(mover: HTMLElement, toLeft = true, vertical = false) {
     const windowW = this.viewerSize.width;
 
     this.removeCenterFromMover(mover);
@@ -2413,12 +2467,10 @@ export default class AppMediaViewerBase<
 
     const rect = mover.getBoundingClientRect();
 
-    const newTransform = getMoverTransform(mover).replace(/translate3d\((.+?),/, (match, p1) => {
-      const x = toLeft ? -rect.width : windowW;
-      // const x = toLeft ? -(rect.right + (rect.width / 2)) : windowW / 2;
-
-      return match.replace(p1, x + 'px');
-    });
+    const transform = getMoverTransform(mover);
+    const newTransform = vertical ?
+      transform.replace(/(translate3d\([^,]+,)[^,]+,/, (_, prefix) => prefix + (toLeft ? -rect.height : this.viewerSize.height) + 'px,') :
+      transform.replace(/translate3d\([^,]+,/, 'translate3d(' + (toLeft ? -rect.width : windowW) + 'px,');
 
     const delay = liteMode.isAvailable('motion') ? MOVE_TRANSITION_TIME : 0;
     const transitionPromise = this.waitForMoverTransition(mover, delay, MOVER_TRANSFORM_PROPERTY);
@@ -2570,7 +2622,7 @@ export default class AppMediaViewerBase<
   }
 
   protected getLayoutReserves(): {top: number, bottom: number} {
-    if(this.isMobileLayout || this.windowVideo || (this.windowToolsEnabled && this.wholeDiv.classList.contains('is-external-window'))) {
+    if(this.videoFeed || this.isMobileLayout || this.windowVideo || (this.windowToolsEnabled && this.wholeDiv.classList.contains('is-external-window'))) {
       return {top: RESERVE_TOP_MOBILE, bottom: RESERVE_BOTTOM_MOBILE};
     }
 
@@ -2647,7 +2699,7 @@ export default class AppMediaViewerBase<
     // width/height assigned by openMedia / refit). On desktop, leave width/
     // height alone — they're set in px by openMedia at open time and kept in
     // sync with viewport changes by refitMediaToViewport.
-    if(this.windowVideo || this.isMobileLayout) {
+    if(this.windowVideo || this.isMobileLayout || this.videoFeed) {
       s.width = '100%';
       s.height = '100%';
     }
@@ -2854,7 +2906,8 @@ export default class AppMediaViewerBase<
     }
 
     if(wasActive) {
-      this.moveTheMover(this.content.mover, (fromRight === 1) !== isDocumentRTL());
+      if(this.videoFeed) this.getShownVideo()?.pause();
+      this.moveTheMover(this.content.mover, this.videoFeed ? fromRight === 1 : (fromRight === 1) !== isDocumentRTL(), !!this.videoFeed);
       this.setNewMover();
     } else if(this.viewerWindowHandle) {
       this.setGlobalListeners();
@@ -3176,9 +3229,14 @@ export default class AppMediaViewerBase<
           video.muted = true;
           video.autoplay = true;
           video.loop = true;
-        } else if(isDocument && media.duration < 60) {
+        } else if(isDocument && media.duration < 60 && !this.videoFeed) {
           video.loop = true;
         }
+        video.addEventListener('ended', () => {
+          if(this.tempId === tempId && this.videoFeed?.autoAdvance && !video.ownerDocument.hidden && !this.feedBlocked()) {
+            this.videoFeed.step(1);
+          }
+        });
 
         if(mediaTimestamp !== undefined) {
           setCurrentTime(video, mediaTimestamp);
@@ -3304,6 +3362,7 @@ export default class AppMediaViewerBase<
             useGlobalVolume: 'auto',
             storyboard
           });
+          this.syncFeedPlayer();
           this.videoPlayer?.loadQualityLevels();
 
           // Mark that a video player is present (vs a photo) and assume its controls

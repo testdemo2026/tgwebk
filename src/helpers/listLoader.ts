@@ -57,6 +57,8 @@ export default class ListLoader<T extends {}, P extends {}> {
   } */
 
   public reset(loadedAll = false) {
+    this.loadPromiseUp = this.loadPromiseDown = undefined;
+    this.count = undefined;
     this.current = undefined;
     this.previous = [];
     this.next = [];
@@ -192,9 +194,9 @@ export default class ListLoader<T extends {}, P extends {}> {
       }
 
       this.onLoadedMore?.();
-    }, () => {}).then(() => {
-      if(older) this.loadPromiseDown = null;
-      else this.loadPromiseUp = null;
+    }, () => {}).finally(() => {
+      if(older && this.loadPromiseDown === promise) this.loadPromiseDown = null;
+      if(!older && this.loadPromiseUp === promise) this.loadPromiseUp = null;
     });
 
     if(older) this.loadPromiseDown = promise;

@@ -26,6 +26,9 @@ const GIVEN_RANGE_PAGES = 20;
 export default class SearchListLoader<Item extends {mid: number, peerId: PeerId}> extends ListLoader<Item, Message.message> {
   public searchContext: MediaSearchContext;
   public onEmptied: () => void;
+  // An immersive session pages through a fixed chat/topic search. Live additions
+  // have no topic verification and would be appended at the older end.
+  public fixedHistory = false;
 
   private otherSideLoader: SearchListLoader<Item>;
   private managers: ReadingManagers;
@@ -48,6 +51,7 @@ export default class SearchListLoader<Item extends {mid: number, peerId: PeerId}
     super({
       ...options,
       loadMore: async(anchor, older, loadCount) => {
+        const context = this.searchContext;
         const managers = bindManagersToSession(this.managers);
         const peerId = this.searchContext.peerId || anchor?.peerId;
         // * A search inside one peer is read back out of the storage's slices, and a window lying
@@ -67,6 +71,7 @@ export default class SearchListLoader<Item extends {mid: number, peerId: PeerId}
         let offsetId = anchor?.mid ?? this.searchContext.maxId;
 
         if(!older && !fromAnchor) offsetId = await managers.appMessagesIdsManager.incrementMessageId(offsetId, 1);
+        if(context !== this.searchContext) return {items: [], count: 0};
 
         return managers.appMessagesManager.getHistory({
           ...this.searchContext,
@@ -76,6 +81,7 @@ export default class SearchListLoader<Item extends {mid: number, peerId: PeerId}
           limit: backLimit ? (fromAnchor ? 1 : 0) : loadCount,
           backLimit
         }).then((value) => {
+          if(context !== this.searchContext) return {items: [], count: 0};
           /* if(DEBUG) {
             this.log('loaded more media by maxId:', maxId, value, older, this.reverse);
           } */
@@ -102,12 +108,18 @@ export default class SearchListLoader<Item extends {mid: number, peerId: PeerId}
             value.messages.filter((message) => !message || message.mid > anchor.mid) :
             value.messages;
 
-          return {count: value.count, items};
+          // ListLoader reverses newer pages. A newest-first feed prepends them
+          // with the nearest newer video at the end of the previous array.
+          return {count: value.count, items: this.fixedHistory && !older && !this.reverse ? items.slice().reverse() : items};
         });
       },
       processItem: async(message) => {
+        // The fixed search already has each message and checks its eligibility
+        // locally. Avoid one extra worker round trip per video on both pages.
+        if(this.fixedHistory) return options.processItem(message);
+        const context = this.searchContext;
         const filtered = await this.filterMids([message.mid]);
-        if(!filtered.length) {
+        if(!filtered.length || context !== this.searchContext) {
           return;
         }
 
@@ -135,7 +147,7 @@ export default class SearchListLoader<Item extends {mid: number, peerId: PeerId}
   protected async filterMids(mids: number[]) {
     const storageKey: MessagesStorageKey = `${this.searchContext.peerId}_${this.searchContext.isScheduled ? 'scheduled' : 'history'}`;
     let filtered = (await this.managers.appMessagesManager.filterMessagesByInputFilterFromStorage(this.searchContext.inputFilter._, mids, storageKey, mids.length)) as Message.message[];
-    if(this.searchContext.skipSensitive) {
+    if(this.searchContext?.skipSensitive) {
       filtered = filtered.filter((message) => !isMessageSensitive(message));
     }
     return filtered;
@@ -176,7 +188,7 @@ export default class SearchListLoader<Item extends {mid: number, peerId: PeerId}
 
   protected onHistoryMultiappend = async(message: Message.message | Message.messageService) => {
     const {searchContext} = this;
-    if(searchContext.folderId !== undefined) {
+    if(this.fixedHistory || !searchContext || searchContext.folderId !== undefined) {
       return;
     }
 
@@ -334,6 +346,7 @@ export default class SearchListLoader<Item extends {mid: number, peerId: PeerId}
   // * the search's results over the range of the targets the list was opened with (the loads go on from
   // * its edges), a page at a time from the newest of them down past the oldest
   private async readGivenRange(item: Item) {
+    const context = this.searchContext;
     const managers = bindManagersToSession(this.managers);
     const mids = this.givenMids.concat(item.mid);
     if(mids.length < 2) {
@@ -343,12 +356,14 @@ export default class SearchListLoader<Item extends {mid: number, peerId: PeerId}
     const oldest = Math.min(...mids);
     let offsetId = await managers.appMessagesIdsManager.incrementMessageId(Math.max(...mids), 1);
     for(let pages = 0; pages < GIVEN_RANGE_PAGES; ++pages) {
+      if(this.searchContext !== context) return false;
       const page = await managers.appMessagesManager.getHistory({
         ...this.searchContext,
         offsetId,
         limit: GIVEN_RANGE_PAGE
       });
 
+      if(this.searchContext !== context) return false;
       const history = page.history as number[];
       history.forEach((mid) => this.searchMids.add(mid));
       const last = history[history.length - 1];
@@ -464,7 +479,7 @@ export default class SearchListLoader<Item extends {mid: number, peerId: PeerId}
   protected setLoaded(down: boolean, value: boolean) {
     const changed = super.setLoaded(down, value);
 
-    if(changed &&
+    if(changed && !this.fixedHistory &&
       this.otherSideLoader &&
       value &&
       this.searchContext?.useSearch !== false/*  &&

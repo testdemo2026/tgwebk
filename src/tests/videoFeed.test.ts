@@ -1,0 +1,133 @@
+import '@helpers/peerIdPolyfill';
+import {stubComponentGlobals} from '@/tests/helpers/browserGlobals';
+import pressKey from '@/tests/helpers/pressKey';
+
+let Viewer: typeof import('@components/mediaViewer').default;
+let feedModule: typeof import('@components/mediaViewer/videoFeed');
+const peerId = 10001 as PeerId;
+const context = {peerId, threadId: 9, inputFilter: {_: 'inputMessagesFilterPhotoVideo' as const}};
+const message = (mid: number, type = 'video'): any => ({
+  _: 'message', peerId, mid, pFlags: {},
+  media: {_: 'messageMediaDocument', document: {_: 'document', type, id: String(mid), duration: 23}}
+});
+
+beforeAll(async() => {
+  stubComponentGlobals();
+  ({default: Viewer} = await import('@components/mediaViewer'));
+  feedModule = await import('@components/mediaViewer/videoFeed');
+}, 120_000);
+
+afterEach(() => {
+  document.body.replaceChildren();
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+function setup() {
+  const viewer = new Viewer().setSearchContext(context) as any;
+  const history = vi.fn(async({offsetId, backLimit, needRealOffsetIdOffset}) => {
+    if(needRealOffsetIdOffset) return {history: [offsetId], offsetIdOffset: 3, count: 5};
+    const ids = [7, 6, 5, 4, 3, 2].filter((mid) => backLimit ? mid >= offsetId : mid < offsetId);
+    return {count: 5, history: ids, messages: ids.map((mid) => message(mid, mid === 4 ? 'gif' : 'video'))};
+  });
+  viewer.managers = viewer.listLoader.managers = {
+    appMessagesManager: {
+      getHistory: history,
+      getMessageByPeer: async(_: PeerId, mid: number) => message(mid),
+      reloadMessage: async(_: PeerId, mid: number) => message(mid),
+      filterMessagesByInputFilterFromStorage: async(_: string, mids: number[]) => mids.map((mid) => message(mid))
+    },
+    appMessagesIdsManager: {incrementMessageId: async(mid: number) => mid + 1}
+  };
+  viewer.target = {peerId, mid: 5, message: message(5)};
+  viewer.listLoader.setTargets([], [{peerId, mid: 999}], true);
+  const video = document.createElement('video');
+  video.loop = true;
+  viewer.content.mover.append(video);
+  viewer.videoPlayer = {video};
+  document.body.append(viewer.wholeDiv);
+  viewer.setGlobalListeners();
+  const open = vi.spyOn(viewer, 'openMedia').mockImplementation(({message}: any) => {
+    viewer.target = {peerId, mid: message.mid, message};
+    viewer.videoFeed.show(message.mid);
+  });
+  const dispose = () => {
+    viewer.removeGlobalListeners();
+    viewer.listLoader.cleanup();
+    viewer.middlewareHelper.destroy();
+  };
+  return {viewer, history, video, open, dispose};
+}
+
+test('only searchable videos in the initiating chat are eligible', () => {
+  const {feedVideo} = feedModule;
+  expect(feedVideo(message(1), context)).toMatchObject({type: 'video'});
+  for(const extra of [{useSearch: false}, {isScheduled: true}, {peerId: 0 as PeerId}, {folderId: 0}]) {
+    expect(feedVideo(message(1), {...context, ...extra})).toBeUndefined();
+  }
+  const expiring = message(2);
+  expiring.media.ttl_seconds = 5;
+  for(const item of [expiring, message(3, 'round'), message(4, 'gif'), {...message(5), pFlags: {sponsored: true}}]) {
+    expect(feedVideo(item, context)).toBeUndefined();
+  }
+});
+
+test('entering rebuilds both sides around the same video, leaving restores the original search', async() => {
+  const {viewer, history, video, open, dispose} = setup();
+  viewer.feedButton.lastElementChild.click();
+  expect(video.loop).toBe(false);
+  expect(viewer.videoPlayer.videoFeed.host).toBe(viewer.wholeDiv);
+  await viewer.stepFeed(1);
+  expect(history).toHaveBeenCalledWith(expect.objectContaining({peerId, threadId: 9, inputFilter: {_: 'inputMessagesFilterVideo'}}));
+  expect(viewer.target.mid).toBe(3);
+  await viewer.stepFeed(-1);
+  await viewer.stepFeed(-1);
+  expect(viewer.target.mid).toBe(6);
+  expect(open).toHaveBeenCalledTimes(3);
+  viewer.feedButton.click();
+  expect(viewer.searchContext).toEqual(context);
+  expect(viewer.listLoader.reverse).toBe(true);
+  expect(viewer.wholeDiv.querySelector('.video-feed-rail')).toBeNull();
+  expect(video.loop).toBe(true);
+  dispose();
+});
+
+test('wheel inertia, sliders and zoom never steal another step', () => {
+  const {viewer, video, dispose} = setup();
+  viewer.feedButton.click();
+  const step = vi.spyOn(viewer.videoFeed, 'step').mockImplementation(() => {});
+  for(const deltaY of [10, 15, 18, 120, 40, 10]) {
+    video.dispatchEvent(new WheelEvent('wheel', {deltaY, bubbles: true, cancelable: true}));
+  }
+  expect(step).toHaveBeenCalledExactlyOnceWith(1);
+  pressKey(video, 'ArrowUp');
+  expect(step).toHaveBeenLastCalledWith(-1);
+  const range = document.createElement('input');
+  range.type = 'range';
+  viewer.wholeDiv.append(range);
+  pressKey(range, 'ArrowDown');
+  viewer.isZooming = true;
+  pressKey(video, 'ArrowDown');
+  expect(step).toHaveBeenCalledTimes(2);
+  dispose();
+});
+
+test('bookmarks stay local to their account and topic and re-anchor the search', async() => {
+  const {viewer, dispose} = setup();
+  viewer.feedButton.click();
+  viewer.videoPlayer.videoFeed.bookmark();
+  await viewer.stepFeed(1);
+  const buttons = viewer.videoFeed.rail.querySelectorAll('button');
+  expect(buttons[1].getAttribute('aria-pressed')).toBe('false');
+  expect(buttons[2].disabled).toBe(false);
+  buttons[2].click();
+  await vi.waitFor(() => expect(viewer.target.mid).toBe(5));
+  expect(buttons[1].getAttribute('aria-pressed')).toBe('true');
+  const other = new feedModule.default(document.body, 99 as PeerId, {...context, threadId: 10}, false, vi.fn());
+  other.show(5);
+  expect(other.rail.querySelector('.video-feed-star').getAttribute('aria-pressed')).toBe('false');
+  other.destroy();
+  buttons[1].click();
+  expect(localStorage.length).toBe(0);
+  dispose();
+});

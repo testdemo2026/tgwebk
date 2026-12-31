@@ -48,6 +48,7 @@ import {render} from 'solid-js/web';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import Modes from '@config/modes';
 import runJump from '@components/mediaViewer/jumpMessage';
+import VideoFeed, {feedVideo} from '@components/mediaViewer/videoFeed';
 
 const isItemIndex = (index: number) => typeof(index) === 'number' && index >= 0;
 
@@ -109,6 +110,8 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
   private albumThumbIndex = createSignal(0);
   // * the same object for a thumb while its album stays on screen, so the strip moves it instead of redrawing
   private albumThumbCache: Map<string, AlbumThumbItem> = new Map();
+  private feedButton = Button('video-feed-toggle hide', {icon: 'play_filled', text: 'VideoFeed.Enter', noRipple: true});
+  private feedBusy = false;
 
   get searchContext() {
     return this.listLoader.searchContext;
@@ -116,7 +119,9 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
 
   constructor(protected local?: boolean, sponsored?: boolean) {
     super(new SearchListLoader({
+      managers: bindManagersToSession(rootScope.managers),
       processItem: (item) => {
+        if(this.videoFeed && !feedVideo(item, this.searchContext)) return;
         const isForDocument = this.searchContext.inputFilter._ === 'inputMessagesFilterDocument';
         const {mid, peerId} = item;
         const media = getMediaFromMessageOrRich(item);
@@ -132,6 +137,15 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     }), ['edit', 'delete', 'forward', 'copy'], sponsored ? 60 : 0);
 
     this.buttons.copy.classList.add('media-viewer-copy-button');
+    this.author.container.after(this.feedButton);
+    this.feedButton.addEventListener('click', (event) => {
+      // The label is replaced below. The viewer would see the detached click
+      // target as a press outside its top bar and close.
+      cancelEvent(event);
+      if(event.detail) this.feedButton.blur();
+      this.toggleVideoFeed();
+    });
+    this.middlewareHelper.get().onDestroy(() => this.videoFeed?.destroy());
     this.buttons.copy.setAttribute('aria-label', i18n('MediaViewer.Context.Copy').textContent);
 
     this.listLoader.onEmptied = () => {
@@ -187,6 +201,10 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     const onLoadedMore = this.listLoader.onLoadedMore;
     this.listLoader.onLoadedMore = () => {
       onLoadedMore();
+      if(this.videoFeed) {
+        this.preloadNext();
+        return;
+      }
       // * an album at the edge of what was loaded gets the rest of its items
       const {message, index} = this.target || {};
       if(message) {
@@ -562,6 +580,99 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     return this;
   }
 
+  private preloadNext() {
+    const next = this.listLoader.next[0];
+    const chat = hotReloadGuard.appImManager?.chat;
+    const limit = chat?.peerId === this.searchContext.peerId ? chat.autoDownload?.video : 0;
+    this.videoFeed.preload(limit && next ? feedVideo(this.getTargetMessage(next), this.searchContext) : undefined, limit);
+  }
+
+  private resetFeedSearch(context: MediaSearchContext, reverse: boolean) {
+    const current = this.target;
+    this.listLoader.reset();
+    this.listLoader.fixedHistory = !!this.videoFeed;
+    this.listLoader.setSearchContext(context);
+    this.listLoader.setTargets([], [], reverse);
+    this.target = current;
+    this.listLoader.onLoadedMore();
+  }
+
+  private loadNeighbors() {
+    void this.listLoader.load(true);
+    void this.listLoader.load(false);
+  }
+
+  private toggleVideoFeed() {
+    if(this.closing || this.setMoverPromise || this.setMoverAnimationPromise || this.feedBusy) return;
+    const {message, mid} = this.target;
+    const doc = feedVideo(message, this.searchContext);
+    if(!doc || this.local || this.isAskedTooLate()) return;
+    const old = this.videoFeed;
+    const video = this.getShownVideo();
+    if(this.isZooming) this.resetZoom();
+    ++this.lastJumpId;
+    if(old) {
+      old.destroy();
+      this.videoFeed = undefined;
+      this.resetFeedSearch({...old.original}, old.reverse);
+    } else {
+      const original = this.searchContext;
+      this.videoFeed = new VideoFeed(this.wholeDiv, rootScope.myId, original, this.listLoader.reverse, this.stepFeed);
+      this.videoFeed.show(mid);
+      this.albumThumbItems[1]([]);
+      this.albumThumbCache.clear();
+      this.resetFeedSearch({...original, inputFilter: {_: 'inputMessagesFilterVideo'}}, false);
+    }
+    this.syncFeedPlayer();
+    if(video) video.loop = !!old && doc.duration < 60;
+    this.wholeDiv.classList.toggle('is-video-feed', !!this.videoFeed);
+    this.feedButton.setAttribute('aria-pressed', String(!!this.videoFeed));
+    this.feedButton.lastElementChild.replaceWith(i18n(old ? 'VideoFeed.Enter' : 'VideoFeed.Exit'));
+    this.setDateExtra();
+    this.setPositionCounter();
+    this.applyLayoutVariables();
+    this.loadNeighbors();
+  }
+
+  private stepFeed = async(direction: number, bookmark?: number) => {
+    const feed = this.videoFeed;
+    if(!feed || this.feedBusy || this.feedBlocked() || this.setMoverPromise || this.setMoverAnimationPromise) return;
+    const managers = bindManagersToSession(this.managers);
+    const loader = this.listLoader;
+    const current = this.target;
+    const neighbors = direction > 0 ? loader.next : loader.previous;
+    this.feedBusy = true;
+    try {
+      if(!bookmark && !neighbors.length) await loader.load(direction > 0);
+      if(this.closing || current !== this.target || this.isAskedTooLate()) return;
+      const next = direction > 0 ? neighbors[0] : neighbors[neighbors.length - 1];
+      if(!bookmark && !next) return feed.notify('VideoFeed.End');
+      const message = bookmark ?
+        await managers.appMessagesManager.reloadMessage(current.peerId, bookmark) :
+        await this.getMessageByPeer(next.peerId, next.mid);
+      if(this.closing || current !== this.target || this.feedBlocked() || this.isAskedTooLate()) return;
+      if(!feedVideo(message, this.searchContext)) {
+        if(bookmark && (message?._ !== 'message' || !message.media)) feed.toggleBookmark(bookmark);
+        if(!bookmark && neighbors.includes(next)) neighbors.splice(neighbors.indexOf(next), 1);
+        this.preloadNext();
+        return feed.notify('VideoFeed.Unavailable');
+      }
+      if(bookmark) {
+        this.resetFeedSearch({...this.searchContext}, false);
+      } else {
+        if(next !== (direction > 0 ? neighbors[0] : neighbors[neighbors.length - 1])) return;
+        loader.go(direction, false);
+      }
+      const opening = this.openMedia({message, fromRight: direction});
+      if(bookmark) this.loadNeighbors();
+      await opening;
+    } catch{
+      if(!this.closing) feed.notify('VideoFeed.Unavailable');
+    } finally {
+      this.feedBusy = false;
+    }
+  };
+
   protected getBottomChromeHeight() {
     return this.albumThumbItems[0]().length > 1 ? getAlbumThumbsHeight() : 0;
   }
@@ -608,6 +719,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     next: AppMediaViewerTargetType[],
     relayout?: boolean
   ) {
+    if(this.videoFeed) return;
     const current: AppMediaViewerTargetType = {element: undefined, peerId: message.peerId, mid: message.mid, message, index};
     const key = this.getAlbumKey(current);
     const run: AppMediaViewerTargetType[] = [current];
@@ -682,8 +794,9 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
       return;
     }
 
+    const context = this.searchContext;
     this.listLoader.loadPosition(target).then((result) => {
-      if(result && this.target === target) {
+      if(result && this.target === target && context === this.searchContext) {
         render(result);
       }
     });
@@ -792,6 +905,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     if(import.meta.env.VITE_DESKTOP_VERSION) messageOrigin(rootScope.myId, apiManagerProxy, message, media);
     const isSponsored = !!(message as Message.message).pFlags.sponsored || !message.fromId;
     const noAuthor = isSponsored;
+    this.feedButton.classList.toggle('hide', !!this.local || isSponsored || !feedVideo(message, this.searchContext));
     const isServiceMessage = message._ === 'messageService';
     const isChatPhotoEdit = isChatPhotoMessage(message) && message.peerId.isAnyChat();
     // * the photo the chat wears goes by changing the chat's photo, an earlier one with its message, as in tdesktop
@@ -858,6 +972,10 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     this.target.peerId = message.peerId;
     this.target.message = message;
     this.target.index = index;
+    if(this.videoFeed) {
+      this.videoFeed.show(mid);
+      this.preloadNext();
+    }
 
     if(!noAuthor) {
       this.setPositionCounter();

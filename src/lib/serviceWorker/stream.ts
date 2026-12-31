@@ -221,6 +221,13 @@ class Stream {
     }
   }
 
+  public async preloadStart() {
+    this.destroyDebounced();
+    // Warm just the first cached block. A normal range read also starts the full read-ahead.
+    await this.requestFilePart(0, this.limitPart, true);
+    return new Response(null, {status: 204});
+  }
+
   public requestRange(range: StreamRange) {
     this.destroyDebounced();
 
@@ -374,6 +381,9 @@ export default function onStreamFetch(event: FetchEvent, params: string, search:
       await mediaCacheSuffix((info.location as InputFileLocation.inputDocumentFileLocation).id, info.accountNumber) : '';
     const stream = Stream.get(info);
     stream.setCacheSuffix(suffix);
+    if(event.request.headers.get('X-Tweb-Preload') === 'start') {
+      return stream.preloadStart();
+    }
 
     if(search === '_crbug1250841') {
       stream.patchChromiumMp4();

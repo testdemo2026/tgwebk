@@ -79,6 +79,7 @@ export default class VideoPlayer extends ControlsHover {
   protected onFullScreen: (active: boolean) => void;
   protected onFullScreenToPip: () => void;
   protected fullScreenElement?: HTMLElement;
+  public videoFeed?: {host: HTMLElement, bookmark: () => void};
 
   private windowFeedback?: (icon: Icon, text?: string, duration?: number) => void;
   protected canPause: boolean;
@@ -497,8 +498,8 @@ export default class VideoPlayer extends ControlsHover {
               return;
             }
 
-            // A double click belongs to fullscreen, without a pause/play round trip.
-            if(this.windowFeedback) {
+            // A double click has its own action, without a pause/play round trip.
+            if(this.windowFeedback || this.videoFeed) {
               clearPendingClick();
               if(event.detail < 2) {
                 pendingClickWindow = this.ownerWindow;
@@ -534,6 +535,7 @@ export default class VideoPlayer extends ControlsHover {
           // * F and M are the player's alone: held with Ctrl, Cmd or Alt they are the app's search (Ctrl/Cmd/Alt+F) or
           // * the system's (the window's full screen and minimizing on a Mac), and Option types a character
           const isAlone = !e.ctrlKey && !e.metaKey && !e.altKey;
+          if(this.videoFeed && key.startsWith('Arrow')) return;
 
           if(this.windowFeedback && (e.defaultPrevented || contextMenuController.isOpened() ||
             (e.target as HTMLElement).closest?.('input:not([type="range"]), textarea, select, [contenteditable="true"]') ||
@@ -591,7 +593,8 @@ export default class VideoPlayer extends ControlsHover {
         listenerSetter.add(video)('dblclick', () => {
           if(!IS_TOUCH_SUPPORTED) {
             clearPendingClick();
-            this.toggleFullScreen();
+            if(this.videoFeed) this.videoFeed.bookmark();
+            else this.toggleFullScreen();
           }
         });
 
@@ -898,14 +901,14 @@ export default class VideoPlayer extends ControlsHover {
   public cancelFullScreen() {
     const doc = this.wrapper.ownerDocument || document;
     const fsEl = getFullScreenElement(doc);
-    if(fsEl && (fsEl === this.wrapper || fsEl === this.fullScreenElement)) {
+    if(fsEl && (fsEl === this.wrapper || fsEl === this.fullScreenElement || fsEl === this.videoFeed?.host)) {
       this.toggleFullScreen();
     }
   }
 
   protected toggleFullScreen() {
     const player = this.wrapper;
-    const target = this.fullScreenElement || player;
+    const target = this.videoFeed?.host || this.fullScreenElement || player;
     const doc = target.ownerDocument || player.ownerDocument || document;
 
     // * https://caniuse.com/#feat=fullscreen
@@ -942,6 +945,12 @@ export default class VideoPlayer extends ControlsHover {
     let startY = 0;
     let moved = false;
     let lastTapAt = 0;
+    let feedTapTimer: number;
+    const clearFeedTap = () => {
+      this.ownerWindow.clearTimeout(feedTapTimer);
+      feedTapTimer = undefined;
+    };
+    listenerSetter.addCleanup(clearFeedTap);
     let lastSide: 'left' | 'right' | null = null;
     let accumulated = 0;
     let feedbackEl: HTMLDivElement;
@@ -994,6 +1003,20 @@ export default class VideoPlayer extends ControlsHover {
 
     listenerSetter.add(video)('touchend', (e: TouchEvent) => {
       if(moved || e.changedTouches.length !== 1 || video.dataset.wasChangingSpeed) return;
+      if(this.videoFeed) {
+        const feed = this.videoFeed;
+        cancelEvent(e);
+        if(feedTapTimer) {
+          clearFeedTap();
+          feed.bookmark();
+        } else {
+          feedTapTimer = this.ownerWindow.setTimeout(() => {
+            feedTapTimer = undefined;
+            if(this.videoFeed === feed && !this.checkInteraction()) this.togglePlay();
+          }, DOUBLE_TAP_WINDOW);
+        }
+        return;
+      }
       if(!Number.isFinite(video.duration) || video.duration <= 0) return;
       const rect = video.getBoundingClientRect();
       if(!rect.width) return;

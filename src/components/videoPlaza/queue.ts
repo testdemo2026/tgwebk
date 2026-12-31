@@ -18,7 +18,9 @@ export type Filters = {
 };
 export type VideoRef = {peerId: PeerId, mid: number};
 export type Viewed = VideoRef & {id: DocId};
-export type Clip = {message: Message.message, doc: MyDocument};
+export type RecommendationReason = 'VideoPlaza.SavedChannel' | 'VideoPlaza.WatchedChannel' |
+  'VideoPlaza.SimilarTopic' | 'VideoPlaza.SimilarFormat' | 'VideoPlaza.Discover';
+export type Clip = {message: Message.message, doc: MyDocument, reason?: RecommendationReason};
 export type Page = {messages: MyMessage[], next?: number};
 export type ReadPage = (peerId: PeerId, offsetId: number, limit: number) => Promise<Page>;
 
@@ -117,7 +119,8 @@ export class PlazaQueue {
     private toClip: (message: MyMessage) => Clip | undefined,
     private change: () => void,
     public played: (clip: Clip) => void,
-    public preloadLimit: () => number
+    public preloadLimit: () => number,
+    private rank?: (clips: Clip[], previous?: PeerId) => Clip[]
   ) {}
 
   public get busy() {
@@ -149,9 +152,11 @@ export class PlazaQueue {
       if(this.disposed) return;
       this.failed ||= page.failed;
       this.more = page.more;
-      for(const message of page.messages) {
-        const clip = this.toClip(message);
-        if(!clip || this.ids.has(clip.doc.id)) continue;
+      const clips = page.messages.map(this.toClip).filter((clip) => clip && !this.ids.has(clip.doc.id));
+      // Only rank incoming clips. Never move a card or the viewer's current position.
+      const ordered = this.rank ? this.rank(clips, this.items[start - 1]?.message.peerId) : clips;
+      for(const clip of ordered) {
+        if(this.ids.has(clip.doc.id)) continue;
         this.ids.add(clip.doc.id);
         this.items.push(clip);
       }

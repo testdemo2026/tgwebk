@@ -1,5 +1,5 @@
 import {bookmarkKey} from '@components/mediaViewer/videoFeed';
-import {remember, type Clip, type Selection, type Sources, type Viewed, type VideoRef} from '@components/videoPlaza/queue';
+import {remember, type Clip, type Selection, type Viewed, type VideoRef} from '@components/videoPlaza/queue';
 
 // No captions, thumbnails, file locations or media bytes in local preferences.
 export default class PlazaLibrary {
@@ -52,19 +52,19 @@ export default class PlazaLibrary {
     this.write('history', []);
   }
 
-  public bookmarks(sources: Sources) {
+  public bookmarks(channels: Iterable<PeerId>) {
     const refs: VideoRef[] = [];
-    try {
-      for(const {peerId} of sources.channels) {
+    for(const peerId of channels) {
+      try {
         const raw = localStorage.getItem(bookmarkKey(this.user, peerId));
         if(!raw) continue;
         const ids = JSON.parse(raw);
         if(Array.isArray(ids)) {
           for(const mid of ids) if(Number.isSafeInteger(mid)) refs.push({peerId, mid});
         }
+      } catch{
+        this.onError();
       }
-    } catch{
-      this.onError();
     }
     return refs;
   }

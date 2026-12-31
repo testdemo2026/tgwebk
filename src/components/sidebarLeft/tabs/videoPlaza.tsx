@@ -13,13 +13,15 @@ import choosePhotoSize from '@appManagers/utils/photos/choosePhotoSize';
 import toHHMMSS from '@helpers/string/toHHMMSS';
 import {plazaClip} from '@components/mediaViewer/videoFeed';
 import PlazaLibrary from '@components/videoPlaza/library';
+import {recommendations} from '@components/videoPlaza/recommendations';
 import {
   channelPages, matches, PAGE, PlazaQueue, savedPages, selectChannels,
   type Filters, type Sources, type VideoRef
 } from '@components/videoPlaza/queue';
 import '@components/videoPlaza/style.scss';
 
-const sections = ['VideoPlaza.Feed', 'VideoPlaza.Saved', 'VideoPlaza.History'] as const;
+const sections = ['VideoPlaza.Feed', 'VideoPlaza.ForYou', 'VideoPlaza.Saved', 'VideoPlaza.History'] as const;
+type Section = typeof sections[number];
 const defaults: Filters = {random: false, unseen: false, vertical: false, maxDuration: 0, maxSize: 0, days: 0};
 const toggle = <T,>(items: T[], item: T) => items.includes(item) ? items.filter((value) => value !== item) : [...items, item];
 
@@ -33,7 +35,9 @@ export default function VideoPlaza() {
   const [sources, setSources] = createSignal<Sources>({channels: [], folders: []});
   const [loading, setLoading] = createSignal(true);
   const [failed, setFailed] = createSignal(false);
-  const [section, setSection] = createSignal(0);
+  const [section, setSection] = createSignal<Section>('VideoPlaza.Feed');
+  const forYou = () => section() === 'VideoPlaza.ForYou';
+  const [personalized, setPersonalized] = createSignal(false);
   const [editor, setEditor] = createSignal<'sources' | 'filters'>();
   const [selection, setSelection] = createSignal(library.selection);
   const [filters, setFilters] = createSignal(defaults);
@@ -98,7 +102,7 @@ export default function VideoPlaza() {
     tab.scrollable.scrollPosition = 0;
   }
 
-  function browse(mode: number) {
+  function browse(mode: Section) {
     current?.dispose();
     current = undefined;
     setQueue(undefined);
@@ -106,22 +110,29 @@ export default function VideoPlaza() {
     resetDraft();
     setSection(mode);
     setEditor(undefined);
-    if(!mode && !selected().length) {
+    const saved = mode === 'VideoPlaza.Saved';
+    const local = saved || mode === 'VideoPlaza.History';
+    if(!local && !selected().length) {
       setEditor('sources');
       return;
     }
-    const options = filters();
+    const options = forYou() ? {...filters(), random: false, unseen: false} : filters();
     const watched = new Set(library.history.map(({id}) => id));
     const now = Date.now() / 1000;
     const available = titles();
-    const batch = mode ? savedPages(
-      (mode === 1 ? library.bookmarks(sources()) : library.history).filter(({peerId}) => available.has(peerId)),
+    const profile = forYou() ? recommendations(
+      selected(), library.history, library.bookmarks(selected()),
+      ({peerId, mid}) => plazaClip(apiManagerProxy.getMessageByPeer(peerId, mid)), now
+    ) : undefined;
+    setPersonalized(!!profile?.personalized);
+    const batch = local ? savedPages(
+      saved ? library.bookmarks(available.keys()) : library.history.filter(({peerId}) => available.has(peerId)),
       async({peerId, mid}: VideoRef) => {
         if(!active() || current !== next) return;
         const message = await managers.appMessagesManager.reloadMessage(peerId, mid);
         if(message?.peerId === peerId && message.mid === mid) return message;
       }
-    ) : channelPages(selected(), async(peerId, offsetId, limit) => {
+    ) : channelPages(profile?.channels ?? selected(), async(peerId, offsetId, limit) => {
       const page = await managers.appMessagesManager.getHistory({
         peerId, offsetId, limit, inputFilter: {_: 'inputMessagesFilterVideo'}
       });
@@ -134,13 +145,13 @@ export default function VideoPlaza() {
     }, options.random);
     const next: PlazaQueue = new PlazaQueue(batch, (message) => {
       const clip = plazaClip(message);
-      if(clip && (mode || matches(clip, options, watched, now))) return clip;
+      if(clip && (local || matches(clip, options, watched, now))) return clip;
     }, () => {
       if(active() && next === current) setQueue(next);
     }, (clip) => {
       if(active()) library.record(clip);
     }, () => appSettings.autoDownload?.video?.channels && !appSettings.autoDownloadNew?.pFlags.disabled ?
-      appSettings.autoDownloadNew?.video_size_max : 0);
+      appSettings.autoDownloadNew?.video_size_max : 0, profile?.rank);
     current = next;
     void next.load();
   }
@@ -211,14 +222,14 @@ export default function VideoPlaza() {
   return (
     <div class="video-plaza">
       <div class="vp-tabs">
-        <For each={sections}>{(key, i) => (
-          <button aria-pressed={section() === i()} disabled={loading() || failed()} onClick={() => browse(i())}>{i18n(key)}</button>
+        <For each={sections}>{(key) => (
+          <button aria-pressed={section() === key} disabled={loading() || failed()} onClick={() => browse(key)}>{i18n(key)}</button>
         )}</For>
       </div>
       <Show when={warning()}>{(key) => <p role="alert">{i18n(key())}</p>}</Show>
       <Show when={!loading()} fallback={<p role="status">{i18n('Loading')}</p>}>
         <Show when={!failed()} fallback={<button class="vp-primary" onClick={refresh}>{i18n('VideoPlaza.Retry')}</button>}>
-          <Show when={!section()}>
+          <Show when={section() === 'VideoPlaza.Feed' || forYou()}>
             <div class="vp-options">
               <button aria-expanded={editor() === 'sources'} onClick={() => edit('sources')}>
                 {Icon('folder')}{i18n('VideoPlaza.Count', [selected().length])}
@@ -270,8 +281,10 @@ export default function VideoPlaza() {
             </Show>
             <Show when={editor() === 'filters'}>
               <section>
-                {flag('random', 'VideoPlaza.Shuffle')}
-                {flag('unseen', 'VideoPlaza.Unseen')}
+                <Show when={!forYou()} fallback={<p>{i18n('VideoPlaza.ForYouNote')}</p>}>
+                  {flag('random', 'VideoPlaza.Shuffle')}
+                  {flag('unseen', 'VideoPlaza.Unseen')}
+                </Show>
                 {flag('vertical', 'VideoPlaza.Vertical')}
                 {limit('maxDuration', 'VideoPlaza.Duration', [30, 60, 180, 600])}
                 {limit('maxSize', 'VideoPlaza.Size', [10, 50, 100, 500])}
@@ -283,12 +296,20 @@ export default function VideoPlaza() {
               <button class="vp-primary" disabled={!selected().length} onClick={() => {
                 library.select(selection());
                 appliedFilters = filters();
-                browse(0);
+                browse(section());
               }}>{i18n('VideoPlaza.Apply')}</button>
             </Show>
           </Show>
           <Show when={!editor() && queue()}>
-            <Show when={section() === 2 && library.history.length}>
+            <Show when={forYou()}>
+              <div class="vp-recommendations">
+                <p>{i18n(personalized() ? 'VideoPlaza.ForYouNote' : 'VideoPlaza.ColdStart')}</p>
+                <button class="vp-link" disabled={queue().busy} onClick={() => browse(section())}>
+                  {Icon('reload_star')}{i18n('VideoPlaza.RefreshForYou')}
+                </button>
+              </div>
+            </Show>
+            <Show when={section() === 'VideoPlaza.History' && library.history.length}>
               <p>{i18n('VideoPlaza.HistoryNote')}</p>
               <button class="vp-link" onClick={clearHistory}>{i18n('VideoPlaza.Clear')}</button>
             </Show>
@@ -297,10 +318,10 @@ export default function VideoPlaza() {
             </Show>
             <Show when={items().length}>
               <button class="vp-primary" aria-busy={opening()} onClick={() => play(start())}>
-                {Icon(filters().random && !section() ? 'shuffle' : 'play_filled')}{i18n('VideoPlaza.Start')}
+                {Icon(filters().random && section() === 'VideoPlaza.Feed' ? 'shuffle' : 'play_filled')}{i18n('VideoPlaza.Start')}
               </button>
               <div class="vp-grid">
-                <For each={items()}>{({message, doc}, i) => (
+                <For each={items()}>{({message, doc, reason}, i) => (
                   <button class="vp-card" aria-busy={opening()} onClick={() => play(start() + i())}>
                     <span class="vp-cover">
                       {Icon('play_filled')}
@@ -311,6 +332,7 @@ export default function VideoPlaza() {
                       <span dir="ltr">{toHHMMSS(doc.duration | 0)}</span>
                     </span>
                     <bdi>{titles().get(message.peerId)}</bdi>
+                    <Show when={reason}><small class="vp-reason">{i18n(reason)}</small></Show>
                     <small>{new Date(message.date * 1000).toLocaleDateString()}</small>
                   </button>
                 )}</For>
@@ -318,7 +340,9 @@ export default function VideoPlaza() {
             </Show>
             <Show when={queue().busy}><p role="status">{i18n('Loading')}</p></Show>
             <Show when={!queue().busy && !items().length && !queue().failed}>
-              <p>{i18n(section() === 2 ? 'VideoPlaza.NoHistory' : section() ? 'VideoPlaza.NoSaved' : 'VideoPlaza.Empty')}</p>
+              <p>{i18n(section() === 'VideoPlaza.History' ? 'VideoPlaza.NoHistory' :
+                section() === 'VideoPlaza.Saved' ? 'VideoPlaza.NoSaved' :
+                forYou() ? 'VideoPlaza.NoRecommendations' : 'VideoPlaza.Empty')}</p>
             </Show>
             <div class="vp-options">
               <Show when={start()}><button onClick={() => pageAt(start() - PAGE)}>{i18n('VideoPlaza.Prev')}</button></Show>

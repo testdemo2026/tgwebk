@@ -105,6 +105,25 @@ test('plaza changes channel for equal message IDs, skipping unavailable videos w
   dispose();
 });
 
+test('plaza recommendations only receive this account’s saved references from selected channels', async() => {
+  const {default: PlazaLibrary} = await import('@components/videoPlaza/library');
+  const channels = [-11, -12, -13] as PeerId[];
+  const user = 99 as PeerId;
+  const error = vi.fn();
+  const library = new PlazaLibrary(user, error);
+  localStorage.setItem(feedModule.bookmarkKey(user, channels[0]), 'invalid');
+  localStorage.setItem(feedModule.bookmarkKey(user, channels[1]), '[42]');
+  localStorage.setItem(feedModule.bookmarkKey(user, channels[2]), '[43]');
+  localStorage.setItem(feedModule.bookmarkKey(88 as PeerId, channels[1]), '[44]');
+  expect(library.bookmarks(channels.slice(0, 2))).toEqual([{peerId: channels[1], mid: 42}]);
+  expect(error).toHaveBeenCalledOnce();
+  library.record(feedModule.plazaClip({...message(3), peerId: channels[1]}));
+  expect(new PlazaLibrary(88 as PeerId, error).history).toEqual([]);
+  library.clear();
+  expect(new PlazaLibrary(user, error).history).toEqual([]);
+  expect(library.bookmarks([channels[1]])).toEqual([{peerId: channels[1], mid: 42}]);
+});
+
 test('entering rebuilds both sides around the same video, leaving restores the original search', async() => {
   const {viewer, history, video, open, dispose} = setup();
   viewer.feedButton.lastElementChild.click();

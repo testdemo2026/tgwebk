@@ -1,12 +1,14 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {execFileSync, spawnSync} = require('node:child_process');
-const {copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, unlinkSync} = require('node:fs');
+const {copyFileSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync, unlinkSync} = require('node:fs');
 const {join, resolve} = require('node:path');
 const {tmpdir} = require('node:os');
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'tgwebk-upgrade-'));
+  // Hosted Windows runners can expose TEMP through an 8.3 alias. Use the
+  // canonical directory identity that PowerShell and NTFS junctions return.
+  const dir = realpathSync.native(mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), 'tgwebk-upgrade-')));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   return dir;
 }

@@ -90,7 +90,11 @@ foreach ($case in $cases.Keys) {
     Invoke-LocalUpgrade $desktopRoot $apkRoot '0.3.1'
   } catch {
     $reason = $_.Exception.Message
-    if ($reason -ne $cases[$case]) { throw }
+    if ($reason -ne $cases[$case]) {
+      Write-Host "Unexpected failure in $case during $phase"
+      Write-Host $_.ScriptStackTrace
+      throw
+    }
   }
   if ($reason -ne $cases[$case]) { throw "Unexpected outcome $case" }
   if ($case -eq 'success') {

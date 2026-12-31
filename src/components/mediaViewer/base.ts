@@ -283,7 +283,7 @@ export default class AppMediaViewerBase<
 
   protected videoPlayer: VideoPlayer;
   protected videoFeed?: VideoFeed;
-  protected onVideoPlaying?: () => void;
+  protected onVideoPlaying?: (video: HTMLVideoElement) => void;
 
   protected syncFeedPlayer() {
     const feed = this.videoFeed;
@@ -3192,7 +3192,7 @@ export default class AppMediaViewerBase<
       } else if(this.onVideoPlaying) {
         const played = this.onVideoPlaying;
         video.addEventListener('playing', () => {
-          if(this.tempId === tempId && !this.closing) played();
+          if(this.tempId === tempId && !this.closing) played(video);
         }, {once: true});
       }
 

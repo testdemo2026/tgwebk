@@ -73,7 +73,8 @@ test('only searchable videos in the initiating chat are eligible', () => {
 });
 
 test('plaza changes channel for equal message IDs, skipping unavailable videos without searching a chat', async() => {
-  const {viewer, history, open, dispose} = setup();
+  const {viewer, history, open, dispose, video} = setup();
+  const {PlazaQueue} = await import('@components/videoPlaza/queue');
   const entries = [-11, -12, -13].map((peerId) => {
     const item = {...message(5), peerId};
     item.media.document.id = String(-peerId);
@@ -88,17 +89,34 @@ test('plaza changes channel for equal message IDs, skipping unavailable videos w
     viewer.videoFeed.show(message.mid, message.peerId);
   });
   const played = vi.fn();
-  viewer.openVideoPlaza({items, played}, 0, items[0]);
+  const dismissed = new Set<DocId>();
+  const update = vi.fn();
+  const queue = new PlazaQueue(vi.fn(), vi.fn(), vi.fn(), played, () => 0, undefined, {
+    ignored: ({doc}) => dismissed.has(doc.id),
+    toggle: ({doc}) => dismissed.has(doc.id) ? dismissed.delete(doc.id) : dismissed.add(doc.id),
+    update
+  });
+  queue.items.push(...items);
+  viewer.openVideoPlaza(queue, 0, items[0]);
   const star = viewer.videoFeed.rail.querySelector('.video-feed-star');
+  const dislike = viewer.videoFeed.rail.querySelector('.video-feed-dislike');
   star.click();
+  dislike.click();
+  expect(update).toHaveBeenLastCalledWith(items[0], true, undefined);
+  expect(dislike.getAttribute('aria-pressed')).toBe('true');
   expect(played).not.toHaveBeenCalled();
   await viewer.stepFeed(1);
   expect(viewer.searchContext).toMatchObject({peerId: -13, useSearch: false});
   expect(star.getAttribute('aria-pressed')).toBe('false');
-  viewer.onVideoPlaying();
+  expect(dislike.getAttribute('aria-pressed')).toBe('false');
+  viewer.onVideoPlaying(video);
   expect(played).toHaveBeenCalledExactlyOnceWith(items[2]);
   await viewer.stepFeed(-1);
   expect(viewer.searchContext.peerId).toBe(-11);
+  expect(star.getAttribute('aria-pressed')).toBe('true');
+  expect(dislike.getAttribute('aria-pressed')).toBe('true');
+  dislike.click();
+  expect(dismissed.size).toBe(0);
   expect(star.getAttribute('aria-pressed')).toBe('true');
   expect(history).not.toHaveBeenCalled();
   viewer.videoFeed.destroy();
@@ -118,8 +136,18 @@ test('plaza recommendations only receive this account’s saved references from 
   expect(library.bookmarks(channels.slice(0, 2))).toEqual([{peerId: channels[1], mid: 42}]);
   expect(error).toHaveBeenCalledOnce();
   library.record(feedModule.plazaClip({...message(3), peerId: channels[1]}));
+  const clip = feedModule.plazaClip({...message(3), peerId: channels[1]});
+  library.progress(clip, {seconds: 1, completion: .1, skipped: true});
+  library.toggle(clip);
+  const reopened = new PlazaLibrary(user, error);
+  expect(reopened.history[0].watch?.skipped).toBe(true);
+  expect(reopened.ignored(clip)).toBe(true);
+  expect(new PlazaLibrary(88 as PeerId, error).ignored(clip)).toBe(false);
   expect(new PlazaLibrary(88 as PeerId, error).history).toEqual([]);
   library.clear();
+  expect(library.ignored(clip)).toBe(true);
+  library.restore();
+  expect(new PlazaLibrary(user, error).dismissed).toEqual([]);
   expect(new PlazaLibrary(user, error).history).toEqual([]);
   expect(library.bookmarks([channels[1]])).toEqual([{peerId: channels[1], mid: 42}]);
 });

@@ -50,6 +50,7 @@ import Modes from '@config/modes';
 import runJump from '@components/mediaViewer/jumpMessage';
 import VideoFeed, {feedVideo, plazaClip} from '@components/mediaViewer/videoFeed';
 import type {Clip, PlazaQueue} from '@components/videoPlaza/queue';
+import {trackWatch, type WatchStats} from '@components/videoPlaza/watch';
 
 const isItemIndex = (index: number) => typeof(index) === 'number' && index >= 0;
 
@@ -115,6 +116,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
   private feedBusy = false;
   private plaza?: PlazaQueue;
   private plazaIndex: number;
+  private watch?: ReturnType<typeof trackWatch>;
 
   get searchContext() {
     return this.listLoader.searchContext;
@@ -589,15 +591,38 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     this.listLoader.fixedHistory = true;
     this.videoFeed = new VideoFeed(this.wholeDiv, rootScope.myId, {
       peerId: clip.message.peerId, inputFilter: {_: 'inputMessagesFilterVideo'}
-    }, false, this.stepFeed, true);
+    }, false, this.stepFeed, {
+      toggle: () => {
+        if(this.feedBusy || this.feedBlocked() || this.isAskedTooLate()) return;
+        const item = queue.items[this.plazaIndex];
+        queue.feedback.toggle(item);
+        const ignored = queue.feedback.ignored(item);
+        this.videoFeed.setIgnored(ignored);
+        this.videoFeed.notify(ignored ? 'VideoPlaza.Dismissed' : 'VideoPlaza.Restored');
+        this.updatePlaza(item);
+      },
+      bookmark: () => this.updatePlaza(queue.items[this.plazaIndex])
+    });
+    this.middlewareHelper.get().onDestroy(() => {
+      this.watch?.flush();
+      this.watch?.dispose();
+      queue.leaveViewer();
+    });
     this.wholeDiv.classList.add('is-video-feed');
     this.feedButton.lastElementChild.replaceWith(i18n('VideoPlaza.Back'));
     return this.openPlazaClip(index, clip, 0);
   }
 
   private openPlazaClip(index: number, clip: Clip, direction: number) {
+    this.watch?.dispose();
+    this.watch = undefined;
     this.plazaIndex = index;
-    this.onVideoPlaying = () => this.plaza.played(clip);
+    this.plaza.visit(index);
+    this.videoFeed.setIgnored(this.plaza.feedback.ignored(clip));
+    this.onVideoPlaying = (video) => {
+      this.plaza.played(clip);
+      this.watch = trackWatch(video, (stats) => this.updatePlaza(clip, stats));
+    };
     // The plaza owns pagination. Keep the viewer's message actions scoped to
     // this slide, with its single-chat search and live additions disabled.
     this.setSearchContext({
@@ -606,12 +631,31 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     return this.openMedia({message: clip.message, fromRight: direction});
   }
 
+  private updatePlaza(clip: Clip, stats?: WatchStats) {
+    if(this.isAskedTooLate()) return;
+    this.plaza.feedback.update(clip, this.videoFeed.saved, stats);
+    // An in-flight step has already chosen its target. Do not move it underneath
+    // the asynchronous permission and message checks.
+    if(!this.feedBusy && !this.closing) this.reorderPlaza();
+  }
+
+  private reorderPlaza() {
+    const next = this.plaza.items[this.plazaIndex + 1];
+    this.plaza.rerank();
+    if(this.plaza.items[this.plazaIndex + 1]?.doc.id !== next?.doc.id) this.preloadNext();
+  }
+
   private async stepPlaza(direction: number) {
     const queue = this.plaza;
     const current = this.target;
     const managers = bindManagersToSession(this.managers);
     let index = this.plazaIndex + direction;
     if(index >= queue.items.length) await queue.load();
+    if(this.closing || current !== this.target || this.isAskedTooLate()) return;
+    if(queue.items[index]) {
+      this.watch?.flush(direction > 0);
+      this.reorderPlaza();
+    }
     while(!this.closing && current === this.target && !this.isAskedTooLate()) {
       const item = queue.items[index];
       if(!item) {

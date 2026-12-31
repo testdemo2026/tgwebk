@@ -2,6 +2,7 @@ import type {MyDocument} from '@appManagers/appDocsManager';
 import type {MyMessage} from '@appManagers/appMessagesManager';
 import type {Message} from '@layer';
 import type DialogsStorage from '@lib/storages/dialogs';
+import type {WatchStats} from '@components/videoPlaza/watch';
 
 export const PAGE = 12;
 const CONCURRENCY = 3;
@@ -17,10 +18,15 @@ export type Filters = {
   days: number
 };
 export type VideoRef = {peerId: PeerId, mid: number};
-export type Viewed = VideoRef & {id: DocId};
+export type Viewed = VideoRef & {id: DocId, watch?: WatchStats};
 export type RecommendationReason = 'VideoPlaza.SavedChannel' | 'VideoPlaza.WatchedChannel' |
   'VideoPlaza.SimilarTopic' | 'VideoPlaza.SimilarFormat' | 'VideoPlaza.Discover';
 export type Clip = {message: Message.message, doc: MyDocument, reason?: RecommendationReason};
+export type PlazaFeedback = {
+  ignored: (clip: Clip) => boolean;
+  toggle: (clip: Clip) => void;
+  update: (clip: Clip, saved: boolean, stats?: WatchStats) => void;
+};
 export type Page = {messages: MyMessage[], next?: number};
 export type ReadPage = (peerId: PeerId, offsetId: number, limit: number) => Promise<Page>;
 
@@ -113,6 +119,7 @@ export class PlazaQueue {
   private ids = new Set<DocId>();
   private loading?: Promise<void>;
   private disposed = false;
+  private frontier = -1;
 
   constructor(
     private batch: () => Promise<Batch>,
@@ -120,7 +127,8 @@ export class PlazaQueue {
     private change: () => void,
     public played: (clip: Clip) => void,
     public preloadLimit: () => number,
-    private rank?: (clips: Clip[], previous?: PeerId) => Clip[]
+    private rank?: (clips: Clip[], previous?: PeerId, existing?: boolean) => Clip[],
+    public feedback?: PlazaFeedback
   ) {}
 
   public get busy() {
@@ -129,6 +137,32 @@ export class PlazaQueue {
 
   public dispose() {
     this.disposed = true;
+  }
+
+  public visit(index: number) {
+    this.frontier = Math.max(this.frontier, index);
+  }
+
+  public rerank() {
+    if(!this.rank || this.disposed || this.frontier < 0) return;
+    // Keep back/forward navigation stable. Bound work even after a long session.
+    const start = this.frontier + 1;
+    const upcoming = this.items.slice(start, start + PAGE * 2);
+    if(!upcoming.length) return;
+    const ordered = this.rank(upcoming, this.items[this.frontier].message.peerId, true);
+    if(ordered.every((clip, index) => clip === upcoming[index])) return;
+    this.items.splice(start, upcoming.length, ...ordered);
+    this.change();
+  }
+
+  public leaveViewer() {
+    if(!this.rank || this.disposed || !this.feedback) return;
+    // Disliked clips remain reachable for undo by stepping back until close.
+    for(let i = this.frontier; i >= 0; --i) {
+      if(this.feedback.ignored(this.items[i])) this.items.splice(i, 1);
+    }
+    this.frontier = -1;
+    this.change();
   }
 
   public load(): Promise<void> {

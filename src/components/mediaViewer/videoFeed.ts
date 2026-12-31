@@ -53,6 +53,7 @@ export default class VideoFeed {
   public readonly rail = document.createElement('div');
   private readonly status = document.createElement('div');
   private readonly star: HTMLButtonElement;
+  private readonly dislike?: HTMLButtonElement;
   private readonly bookmarks: HTMLButtonElement;
   private readonly auto: HTMLButtonElement;
   private storageKey: string;
@@ -70,7 +71,7 @@ export default class VideoFeed {
     public readonly original: MediaSearchContext,
     public readonly reverse: boolean,
     public readonly step: (direction: number, bookmark?: number) => void,
-    plaza = false
+    private plaza?: {toggle: () => void, bookmark: () => void}
   ) {
     this.win = host.ownerDocument.defaultView;
     const {peerId, threadId, monoforumThreadId} = original;
@@ -97,7 +98,11 @@ export default class VideoFeed {
       const next = ids[ids.indexOf(this.current) + 1] ?? ids[0];
       if(next && next !== this.current) step(1, next);
     });
-    this.bookmarks.classList.toggle('hide', plaza);
+    if(plaza) {
+      this.bookmarks.remove();
+      this.dislike = action('dislike', 'VideoPlaza.NotInterested', plaza.toggle);
+      this.dislike.classList.add('video-feed-dislike');
+    }
     this.auto = action('play_filled', 'VideoFeed.Auto', () => {
       this.autoAdvance = !this.autoAdvance;
       this.auto.setAttribute('aria-pressed', String(this.autoAdvance));
@@ -113,6 +118,15 @@ export default class VideoFeed {
     this.win.clearTimeout(this.timeout);
     this.status.textContent = I18n.format(key, true);
     this.timeout = this.win.setTimeout(() => this.status.textContent = '', 2200);
+  }
+
+  public get saved() {
+    return this.star.getAttribute('aria-pressed') === 'true';
+  }
+
+  public setIgnored(ignored: boolean) {
+    this.dislike.setAttribute('aria-pressed', String(ignored));
+    label(this.dislike, ignored ? 'VideoPlaza.UndoDismiss' : 'VideoPlaza.NotInterested');
   }
 
   private read(): number[] {
@@ -145,6 +159,7 @@ export default class VideoFeed {
       if(ids.length) this.win.localStorage.setItem(this.storageKey, JSON.stringify(ids));
       else this.win.localStorage.removeItem(this.storageKey);
       this.show(this.current);
+      this.plaza?.bookmark();
     } catch{
       this.notify('VideoFeed.StorageError');
     }

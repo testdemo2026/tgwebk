@@ -1,10 +1,12 @@
 import {bookmarkKey} from '@components/mediaViewer/videoFeed';
 import {remember, type Clip, type Selection, type Viewed, type VideoRef} from '@components/videoPlaza/queue';
+import type {WatchStats} from '@components/videoPlaza/watch';
 
 // No captions, thumbnails, file locations or media bytes in local preferences.
 export default class PlazaLibrary {
   private key: string;
   public history: Viewed[];
+  public dismissed: Viewed[];
   public selection: Selection;
 
   constructor(private user: PeerId, private onError: () => void) {
@@ -15,8 +17,13 @@ export default class PlazaLibrary {
       folders: Array.isArray(selection?.folders) ? selection.folders.filter(Number.isSafeInteger) : [],
       channels: Array.isArray(selection?.channels) ? selection.channels.filter(Number.isSafeInteger) : []
     };
-    const history = this.read('history');
-    this.history = Array.isArray(history) ? history.filter((ref) =>
+    this.history = this.readRefs('history');
+    this.dismissed = this.readRefs('dismissed');
+  }
+
+  private readRefs(name: string): Viewed[] {
+    const history = this.read(name);
+    return Array.isArray(history) ? history.filter((ref) =>
       Number.isSafeInteger(ref?.peerId) && Number.isSafeInteger(ref.mid) && !!ref.id
     ).slice(0, 200) : [];
   }
@@ -45,6 +52,29 @@ export default class PlazaLibrary {
   public record(clip: Clip) {
     this.history = remember(this.history, clip);
     this.write('history', this.history);
+  }
+
+  public progress(clip: Clip, watch: WatchStats) {
+    const current = this.history[0];
+    if(current?.id !== clip.doc.id || current.peerId !== clip.message.peerId || current.mid !== clip.message.mid) return;
+    const old = current.watch;
+    if(old?.seconds === watch.seconds && old.completion === watch.completion && old.skipped === watch.skipped) return;
+    current.watch = watch;
+    this.write('history', this.history);
+  }
+
+  public ignored(clip: Clip) {
+    return this.dismissed.some(({id}) => id === clip.doc.id);
+  }
+
+  public toggle(clip: Clip) {
+    this.dismissed = this.ignored(clip) ? this.dismissed.filter(({id}) => id !== clip.doc.id) : remember(this.dismissed, clip);
+    this.write('dismissed', this.dismissed);
+  }
+
+  public restore() {
+    this.dismissed = [];
+    this.write('dismissed', []);
   }
 
   public clear() {

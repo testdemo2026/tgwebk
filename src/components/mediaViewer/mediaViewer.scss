@@ -122,6 +122,7 @@ $inactive-opacity: .4;
       &[aria-pressed=true] { color: #66c1ff; background: #153d60e6; }
       &:disabled { opacity: .45; cursor: default; }
       &.video-feed-star[aria-pressed=true] { color: #ffcf54; }
+      &.video-feed-dislike[aria-pressed=true] { color: #ffaba5; background: #652e36e6; }
     }
     @media (max-height: 450px) {
       flex-direction: row;

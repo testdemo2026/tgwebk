@@ -32,6 +32,7 @@ export default function VideoPlaza() {
   const alive = tab.middlewareHelper.get();
   const [warning, setWarning] = createSignal<LangPackKey>();
   const library = new PlazaLibrary(user, () => setWarning('VideoPlaza.LocalError'));
+  const [dismissed, setDismissed] = createSignal(library.dismissed.length);
   const [sources, setSources] = createSignal<Sources>({channels: [], folders: []});
   const [loading, setLoading] = createSignal(true);
   const [failed, setFailed] = createSignal(false);
@@ -122,7 +123,7 @@ export default function VideoPlaza() {
     const available = titles();
     const profile = forYou() ? recommendations(
       selected(), library.history, library.bookmarks(selected()),
-      ({peerId, mid}) => plazaClip(apiManagerProxy.getMessageByPeer(peerId, mid)), now
+      ({peerId, mid}) => plazaClip(apiManagerProxy.getMessageByPeer(peerId, mid)), now, library.dismissed
     ) : undefined;
     setPersonalized(!!profile?.personalized);
     const batch = local ? savedPages(
@@ -147,11 +148,30 @@ export default function VideoPlaza() {
       const clip = plazaClip(message);
       if(clip && (local || matches(clip, options, watched, now))) return clip;
     }, () => {
-      if(active() && next === current) setQueue(next);
+      if(active() && next === current) {
+        if(start() && start() >= next.items.length) pageAt(Math.max(0, Math.ceil(next.items.length / PAGE) - 1) * PAGE);
+        setQueue(next);
+      }
     }, (clip) => {
-      if(active()) library.record(clip);
+      if(active() && current === next) library.record(clip);
     }, () => appSettings.autoDownload?.video?.channels && !appSettings.autoDownloadNew?.pFlags.disabled ?
-      appSettings.autoDownloadNew?.video_size_max : 0, profile?.rank);
+      appSettings.autoDownloadNew?.video_size_max : 0, profile?.rank, {
+      ignored: (clip) => library.ignored(clip),
+      toggle: (clip) => {
+        if(!active() || current !== next) return;
+        library.toggle(clip);
+        setDismissed(library.dismissed.length);
+      },
+      update: (clip, bookmarked, stats) => {
+        if(!active() || current !== next) return;
+        if(stats) library.progress(clip, stats);
+        if(profile) {
+          const watch = stats ?? library.history.find(({id}) => id === clip.doc.id)?.watch;
+          profile.update(clip, library.ignored(clip), bookmarked, watch);
+          setPersonalized(true);
+        }
+      }
+    });
     current = next;
     void next.load();
   }
@@ -186,17 +206,21 @@ export default function VideoPlaza() {
     if(full && active() && current === source && offset < source.items.length) pageAt(offset);
   }
 
-  async function clearHistory() {
+  async function clearRecords(restore = false) {
+    const action = restore ? 'VideoPlaza.RestoreAll' : 'VideoPlaza.Clear';
     try {
       await confirmationPopup({
-        titleLangKey: 'VideoPlaza.Clear', descriptionLangKey: 'VideoPlaza.Confirm',
-        button: {langKey: 'VideoPlaza.Clear', isDanger: true}
+        titleLangKey: action, descriptionLangKey: restore ? 'VideoPlaza.ConfirmRestore' : 'VideoPlaza.Confirm',
+        button: {langKey: action, isDanger: true}
       });
     } catch{
       return;
     }
     if(active()) {
-      library.clear();
+      if(restore) {
+        library.restore();
+        setDismissed(0);
+      } else library.clear();
       browse(section());
     }
   }
@@ -311,7 +335,11 @@ export default function VideoPlaza() {
             </Show>
             <Show when={section() === 'VideoPlaza.History' && library.history.length}>
               <p>{i18n('VideoPlaza.HistoryNote')}</p>
-              <button class="vp-link" onClick={clearHistory}>{i18n('VideoPlaza.Clear')}</button>
+              <button class="vp-link" onClick={() => clearRecords()}>{i18n('VideoPlaza.Clear')}</button>
+            </Show>
+            <Show when={section() === 'VideoPlaza.History' && dismissed()}>
+              <p>{i18n('VideoPlaza.DismissCount', [dismissed()])}</p>
+              <button class="vp-link" onClick={() => clearRecords(true)}>{i18n('VideoPlaza.RestoreAll')}</button>
             </Show>
             <Show when={queue().failed}>
               <p role="status">{i18n('VideoPlaza.Partial')} <button class="vp-link" onClick={() => browse(section())}>{i18n('VideoPlaza.Retry')}</button></p>

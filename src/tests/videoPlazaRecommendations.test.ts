@@ -77,6 +77,44 @@ test('large collections limit cache lookups without recommending older saves', (
   expect(profile.rank([clip(a, 1), clip(a, 501)]).map(({message}) => message.mid)).toEqual([501]);
 });
 
+test('time and completion each promote clips while skips and explicit disinterest demote them', () => {
+  const watched = (peerId: PeerId, seconds: number, completion: number, skipped = false) =>
+    ({...ref(peerId), watch: {seconds, completion, skipped}});
+  const profile = recommendations([a, b, c, d], [
+    watched(a, 1, .02, true), watched(b, 3, .1), watched(c, 20, .1), watched(d, 20, .98)
+  ], [], emptyCache, now);
+  expect(profile.channels).toEqual([d, c, b, a]);
+  const dismissed = recommendations([a, b], [], [ref(a)], () => clip(a, 1, '#music'), now, [ref(a)]);
+  const duplicate = clip(b, 4);
+  duplicate.doc.id = ref(a).id;
+  const ranked = dismissed.rank([duplicate, clip(a, 2), clip(b, 2, '#music'), clip(b, 3)]);
+  expect(ranked).toHaveLength(3);
+  expect(ranked[0].message.mid).toBe(3);
+  expect(dismissed.channels).toEqual([b, a]);
+});
+
+test('live feedback replaces previous milestones, moves upcoming clips and preserves the back stack', () => {
+  const profile = recommendations([a, b, c], [], [], emptyCache, now);
+  const current = clip(a, 1, '#travel');
+  const ignored = vi.fn<(item: Clip) => boolean>(() => false);
+  const queue = new PlazaQueue(vi.fn(), vi.fn(), vi.fn(), vi.fn(), () => 0, profile.rank,
+    {ignored, toggle: vi.fn(), update: vi.fn()});
+  queue.items.push(clip(b, 1), current, clip(b, 2), clip(c, 2, '#travel'));
+  queue.visit(1);
+  const complete = {seconds: 20, completion: 1, skipped: false};
+  for(let i = 0; i < 10; ++i) profile.update(current, false, false, complete);
+  queue.rerank();
+  expect(peers(queue.items)).toEqual([b, a, c, b]);
+  queue.visit(0);
+  profile.update(current, true, false, complete);
+  queue.rerank();
+  expect(peers(queue.items)).toEqual([b, a, b, c]);
+  expect(queue.items[1]).toBe(current);
+  ignored.mockImplementation((item: Clip) => item === current);
+  queue.leaveViewer();
+  expect(peers(queue.items)).toEqual([b, b, c]);
+});
+
 test('recommendations skip known batches, honor eligibility, and only append to the playback queue', async() => {
   const profile = recommendations([a], [ref(a, 4)], [ref(a, 3)], emptyCache, now);
   const read = vi.fn(async(peerId: PeerId, offset: number) => {

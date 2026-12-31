@@ -6,6 +6,17 @@ import isMessageRestricted, {isMessageSensitive} from '@appManagers/utils/messag
 import Button, {replaceButtonIcon} from '@components/button';
 import I18n, {LangPackKey} from '@lib/langPack';
 import apiManagerProxy from '@lib/apiManagerProxy';
+import type {Clip} from '@components/videoPlaza/queue';
+
+export function plazaClip(message: MyMessage): Clip | undefined {
+  if(message?._ !== 'message' || message.media?._ !== 'messageMediaDocument' || message.media.pFlags?.spoiler) return;
+  const doc = feedVideo(message, {peerId: message.peerId, inputFilter: {_: 'inputMessagesFilterVideo'}, skipSensitive: true});
+  if(doc) return {message, doc};
+}
+
+export function bookmarkKey(user: PeerId, peerId: PeerId, threadId?: number, monoforumThreadId?: PeerId) {
+  return ['videoFeed', user, peerId, threadId, monoforumThreadId].join(':');
+}
 
 export function feedVideo(message: MyMessage, context: MediaSearchContext): MyDocument | undefined {
   if(!context?.peerId || context.folderId !== undefined || context.useSearch === false || context.isScheduled ||
@@ -44,7 +55,7 @@ export default class VideoFeed {
   private readonly star: HTMLButtonElement;
   private readonly bookmarks: HTMLButtonElement;
   private readonly auto: HTMLButtonElement;
-  private readonly storageKey: string;
+  private storageKey: string;
   private timeout: number;
   private preloadTimer: number;
   private preloadId: DocId;
@@ -55,14 +66,15 @@ export default class VideoFeed {
 
   constructor(
     host: HTMLElement,
-    user: PeerId,
+    private user: PeerId,
     public readonly original: MediaSearchContext,
     public readonly reverse: boolean,
-    public readonly step: (direction: number, bookmark?: number) => void
+    public readonly step: (direction: number, bookmark?: number) => void,
+    plaza = false
   ) {
     this.win = host.ownerDocument.defaultView;
     const {peerId, threadId, monoforumThreadId} = original;
-    this.storageKey = ['videoFeed', user, peerId, threadId, monoforumThreadId].join(':');
+    this.storageKey = bookmarkKey(user, peerId, threadId, monoforumThreadId);
     this.rail.className = 'video-feed-rail';
     this.status.className = 'video-feed-status';
     this.status.setAttribute('role', 'status');
@@ -85,6 +97,7 @@ export default class VideoFeed {
       const next = ids[ids.indexOf(this.current) + 1] ?? ids[0];
       if(next && next !== this.current) step(1, next);
     });
+    this.bookmarks.classList.toggle('hide', plaza);
     this.auto = action('play_filled', 'VideoFeed.Auto', () => {
       this.autoAdvance = !this.autoAdvance;
       this.auto.setAttribute('aria-pressed', String(this.autoAdvance));
@@ -110,7 +123,8 @@ export default class VideoFeed {
     return [];
   }
 
-  public show(mid: number) {
+  public show(mid: number, peerId?: PeerId) {
+    if(peerId) this.storageKey = bookmarkKey(this.user, peerId);
     this.current = mid;
     const ids = this.read();
     const saved = ids.includes(mid);

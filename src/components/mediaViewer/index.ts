@@ -48,7 +48,8 @@ import {render} from 'solid-js/web';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import Modes from '@config/modes';
 import runJump from '@components/mediaViewer/jumpMessage';
-import VideoFeed, {feedVideo} from '@components/mediaViewer/videoFeed';
+import VideoFeed, {feedVideo, plazaClip} from '@components/mediaViewer/videoFeed';
+import type {Clip, PlazaQueue} from '@components/videoPlaza/queue';
 
 const isItemIndex = (index: number) => typeof(index) === 'number' && index >= 0;
 
@@ -112,6 +113,8 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
   private albumThumbCache: Map<string, AlbumThumbItem> = new Map();
   private feedButton = Button('video-feed-toggle hide', {icon: 'play_filled', text: 'VideoFeed.Enter', noRipple: true});
   private feedBusy = false;
+  private plaza?: PlazaQueue;
+  private plazaIndex: number;
 
   get searchContext() {
     return this.listLoader.searchContext;
@@ -419,12 +422,12 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     const source = message && {peerId: message.peerId, mid: message.mid, index};
     if(docId) {
       const doc = await this.managers.appDocsManager.getDoc(docId);
-      appDownloadManager.downloadToDisc({media: doc, source, queueId: hotReloadGuard.appImManager.chat.bubbles.lazyLoadQueue.queueId});
+      appDownloadManager.downloadToDisc({media: doc, source, queueId: hotReloadGuard.appImManager.chat?.bubbles?.lazyLoadQueue?.queueId});
       return;
     }
     const media = getMediaFromMessageOrRich(message, index);
     if(!media) return;
-    appDownloadManager.downloadToDisc({media, source, queueId: hotReloadGuard.appImManager.chat.bubbles.lazyLoadQueue.queueId});
+    appDownloadManager.downloadToDisc({media, source, queueId: hotReloadGuard.appImManager.chat?.bubbles?.lazyLoadQueue?.queueId});
   };
 
   onCopyMediaClick = () => {
@@ -580,7 +583,61 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     return this;
   }
 
+  public openVideoPlaza(queue: PlazaQueue, index: number, clip: Clip) {
+    if(this.isAskedTooLate()) return;
+    this.plaza = queue;
+    this.listLoader.fixedHistory = true;
+    this.videoFeed = new VideoFeed(this.wholeDiv, rootScope.myId, {
+      peerId: clip.message.peerId, inputFilter: {_: 'inputMessagesFilterVideo'}
+    }, false, this.stepFeed, true);
+    this.wholeDiv.classList.add('is-video-feed');
+    this.feedButton.lastElementChild.replaceWith(i18n('VideoPlaza.Back'));
+    return this.openPlazaClip(index, clip, 0);
+  }
+
+  private openPlazaClip(index: number, clip: Clip, direction: number) {
+    this.plazaIndex = index;
+    this.onVideoPlaying = () => this.plaza.played(clip);
+    // The plaza owns pagination. Keep the viewer's message actions scoped to
+    // this slide, with its single-chat search and live additions disabled.
+    this.setSearchContext({
+      peerId: clip.message.peerId, inputFilter: {_: 'inputMessagesFilterVideo'}, useSearch: false, skipSensitive: true
+    });
+    return this.openMedia({message: clip.message, fromRight: direction});
+  }
+
+  private async stepPlaza(direction: number) {
+    const queue = this.plaza;
+    const current = this.target;
+    const managers = bindManagersToSession(this.managers);
+    let index = this.plazaIndex + direction;
+    if(index >= queue.items.length) await queue.load();
+    while(!this.closing && current === this.target && !this.isAskedTooLate()) {
+      const item = queue.items[index];
+      if(!item) {
+        return this.videoFeed.notify(direction > 0 && queue.more ? 'VideoPlaza.More' : 'VideoFeed.End');
+      }
+      const {peerId, mid} = item.message;
+      const clip = plazaClip(await managers.appMessagesManager.reloadMessage(peerId, mid));
+      if(this.feedBlocked() || this.isAskedTooLate() || current !== this.target) return;
+      if(clip?.message.peerId === peerId && clip.message.mid === mid && clip.doc.id === item.doc.id) {
+        return this.openPlazaClip(index, clip, direction);
+      }
+      index += direction;
+    }
+  }
+
   private preloadNext() {
+    if(this.plaza) {
+      const index = this.plazaIndex;
+      const preload = () => {
+        if(this.closing || this.plazaIndex !== index || this.isAskedTooLate()) return;
+        this.videoFeed.preload(this.plaza.items[index + 1]?.doc, this.plaza.preloadLimit());
+      };
+      preload();
+      if(this.plaza.more && index + 3 >= this.plaza.items.length) void this.plaza.load().then(preload);
+      return;
+    }
     const next = this.listLoader.next[0];
     const chat = hotReloadGuard.appImManager?.chat;
     const limit = chat?.peerId === this.searchContext.peerId ? chat.autoDownload?.video : 0;
@@ -604,6 +661,10 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
 
   private toggleVideoFeed() {
     if(this.closing || this.setMoverPromise || this.setMoverAnimationPromise || this.feedBusy) return;
+    if(this.plaza) {
+      void this.close();
+      return;
+    }
     const {message, mid} = this.target;
     const doc = feedVideo(message, this.searchContext);
     if(!doc || this.local || this.isAskedTooLate()) return;
@@ -643,6 +704,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     const neighbors = direction > 0 ? loader.next : loader.previous;
     this.feedBusy = true;
     try {
+      if(this.plaza) return await this.stepPlaza(direction);
       if(!bookmark && !neighbors.length) await loader.load(direction > 0);
       if(this.closing || current !== this.target || this.isAskedTooLate()) return;
       const next = direction > 0 ? neighbors[0] : neighbors[neighbors.length - 1];
@@ -905,7 +967,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     if(import.meta.env.VITE_DESKTOP_VERSION) messageOrigin(rootScope.myId, apiManagerProxy, message, media);
     const isSponsored = !!(message as Message.message).pFlags.sponsored || !message.fromId;
     const noAuthor = isSponsored;
-    this.feedButton.classList.toggle('hide', !!this.local || isSponsored || !feedVideo(message, this.searchContext));
+    this.feedButton.classList.toggle('hide', !this.plaza && (!!this.local || isSponsored || !feedVideo(message, this.searchContext)));
     const isServiceMessage = message._ === 'messageService';
     const isChatPhotoEdit = isChatPhotoMessage(message) && message.peerId.isAnyChat();
     // * the photo the chat wears goes by changing the chat's photo, an earlier one with its message, as in tdesktop
@@ -973,11 +1035,13 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     this.target.message = message;
     this.target.index = index;
     if(this.videoFeed) {
-      this.videoFeed.show(mid);
+      this.videoFeed.show(mid, this.plaza ? message.peerId : undefined);
       this.preloadNext();
     }
 
-    if(!noAuthor) {
+    if(this.plaza) {
+      this.setDateExtra(i18n('VideoPlaza.Title'));
+    } else if(!noAuthor) {
       this.setPositionCounter();
     }
 

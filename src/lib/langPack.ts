@@ -307,6 +307,7 @@ namespace I18n {
         !langPack.strings.some(({key}) => key === 'AdFilter.Title') ||
         !langPack.strings.some(({key}) => key === 'AdFilter.Unavailable') ||
         !langPack.strings.some(({key}) => key === 'VideoFeed.Enter') ||
+        !langPack.strings.some(({key}) => key === 'VideoPlaza.Title') ||
         outdatedDriveAll || outdatedDriveTelegram;
 
       if(isZh) {
@@ -335,7 +336,7 @@ namespace I18n {
         }
       } else if(missingClientLabels) {
         const [local] = await importLocalStrings();
-        const labels = Object.fromEntries(Object.entries(local.default).filter(([key]) => /^(Downloads|Transfers|Drive|DocumentViewer|Tools|AdFilter|VideoFeed)\./.test(key)));
+        const labels = Object.fromEntries(Object.entries(local.default).filter(([key]) => /^(Downloads|Transfers|Drive|DocumentViewer|Tools|AdFilter|VideoFeed|VideoPlaza)\./.test(key)));
         langPack.strings = langPack.strings.filter(({key}) => !(key in labels));
         formatLocalStrings(labels, langPack.strings);
         await commonStateStorage.set({langPack});

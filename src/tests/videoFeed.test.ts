@@ -72,6 +72,39 @@ test('only searchable videos in the initiating chat are eligible', () => {
   }
 });
 
+test('plaza changes channel for equal message IDs, skipping unavailable videos without searching a chat', async() => {
+  const {viewer, history, open, dispose} = setup();
+  const entries = [-11, -12, -13].map((peerId) => {
+    const item = {...message(5), peerId};
+    item.media.document.id = String(-peerId);
+    return item;
+  });
+  const items = entries.map(feedModule.plazaClip);
+  const hidden = {...entries[1], media: {...entries[1].media, pFlags: {spoiler: true}}};
+  viewer.managers.appMessagesManager.reloadMessage = async(peerId: PeerId) =>
+    peerId === -12 ? hidden : entries.find((item) => item.peerId === peerId);
+  open.mockImplementation(({message}: any) => {
+    viewer.target = {peerId: message.peerId, mid: message.mid, message};
+    viewer.videoFeed.show(message.mid, message.peerId);
+  });
+  const played = vi.fn();
+  viewer.openVideoPlaza({items, played}, 0, items[0]);
+  const star = viewer.videoFeed.rail.querySelector('.video-feed-star');
+  star.click();
+  expect(played).not.toHaveBeenCalled();
+  await viewer.stepFeed(1);
+  expect(viewer.searchContext).toMatchObject({peerId: -13, useSearch: false});
+  expect(star.getAttribute('aria-pressed')).toBe('false');
+  viewer.onVideoPlaying();
+  expect(played).toHaveBeenCalledExactlyOnceWith(items[2]);
+  await viewer.stepFeed(-1);
+  expect(viewer.searchContext.peerId).toBe(-11);
+  expect(star.getAttribute('aria-pressed')).toBe('true');
+  expect(history).not.toHaveBeenCalled();
+  viewer.videoFeed.destroy();
+  dispose();
+});
+
 test('entering rebuilds both sides around the same video, leaving restores the original search', async() => {
   const {viewer, history, video, open, dispose} = setup();
   viewer.feedButton.lastElementChild.click();

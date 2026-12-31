@@ -15,7 +15,7 @@ import {MOUNT_CLASS_TO} from '@config/debug';
 import formatBytes from '@helpers/formatBytes';
 import {activeDownloads, downloadIndicator, downloads, forgetDownloads, loadDownloads, totalDownloadSpeed} from '@lib/files/activeDownloads';
 import {AppDownloadsTab, AppSettingsTab} from '@components/solidJsTabs';
-import {AppCloudDrivesTab, AppToolsTab} from '@components/solidJsTabs/tabs';
+import {AppCloudDrivesTab, AppToolsTab, AppVideoPlazaTab} from '@components/solidJsTabs/tabs';
 import {AppNewChannelTab} from '@components/solidJsTabs/tabs';
 import {AppContactsTab} from '@components/solidJsTabs/tabs';
 import {AppCallsTab} from '@components/solidJsTabs/tabs';
@@ -214,7 +214,10 @@ export class AppSidebarLeft extends SidebarSlider {
       const managers = bindManagersToSession(this.managers);
       void import('@components/sidebarLeft/tabs/downloadPopup').then(({default: show}) => show(managers));
     });
-    sidebarHeader.append(this.inputSearch.container, downloadControl);
+    const plaza = ButtonIcon('play_filled sidebar-video-plaza', {ariaLabel: 'VideoPlaza.Title'});
+    plaza.title = I18n.format('VideoPlaza.Title', true);
+    attachClickEvent(plaza, this.openVideoPlaza);
+    sidebarHeader.append(this.inputSearch.container, plaza, downloadControl);
     const [account, setAccount] = createSignal(rootScope.myId);
     void loadDownloads(account());
     rootScope.addEventListener('account_switched', () => {
@@ -862,6 +865,10 @@ export class AppSidebarLeft extends SidebarSlider {
         });
       },
       verify: () => IS_CALL_SUPPORTED || IS_CONFERENCE_CALL_SUPPORTED
+    }, {
+      icon: 'play_filled',
+      text: 'VideoPlaza.Title',
+      onClick: this.openVideoPlaza
     }, {
       icon: 'data_transfer_filled',
       text: 'Transfers.Settings',
@@ -2088,6 +2095,8 @@ export class AppSidebarLeft extends SidebarSlider {
   public closeTabsBefore(clb: () => void) {
     return closeInsideBefore(this, clb);
   }
+
+  private openVideoPlaza = () => this.closeTabsBefore(() => this.createTab(AppVideoPlazaTab).open());
 
   public openArchiveTab() {
     this.closeTabsBefore(() => {

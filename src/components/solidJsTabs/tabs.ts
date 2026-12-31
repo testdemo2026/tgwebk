@@ -676,6 +676,12 @@ export const AppAutoDownloadFileTab =
     getComponentModule: () => import('../sidebarLeft/tabs/autoDownload/file')
   });
 
+export const AppVideoPlazaTab =
+  scaffoldSolidJSTabEventable({
+    title: 'VideoPlaza.Title',
+    getComponentModule: () => import('@components/sidebarLeft/tabs/videoPlaza')
+  });
+
 export const AppCloudDrivesTab =
   scaffoldSolidJSTabEventable({
     title: 'Drive.Settings',

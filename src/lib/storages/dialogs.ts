@@ -9,6 +9,7 @@ import type {Chat, Dialog as MTDialog, ForumTopic as MTForumTopic, DialogPeer, M
 import type {AppMessagesManager, Dialog, ForumTopic, MyMessage, SavedDialog} from '@appManagers/appMessagesManager';
 import type {AccountDatabase} from '@config/databases/state';
 import tsNow from '@helpers/tsNow';
+import {isRestricted} from '@helpers/restrictions';
 import noop from '@helpers/noop';
 import SearchIndex from '@lib/searchIndex';
 import {SliceEnd} from '@helpers/slicedArray';
@@ -705,6 +706,31 @@ export default class DialogsStorage extends AppManager {
   public getCachedDialogs(skipMigrated?: boolean) {
     const arrays = Array.from(REAL_FOLDERS).map((folderId) => this.getFolderDialogs(folderId, skipMigrated));
     return [].concat(...arrays) as Dialog[];
+  }
+
+  // Only send the channel picker the names and memberships it displays. Folder
+  // rules (including exclusions, muted and archived chats) live in this worker.
+  public async getVideoPlazaSources() {
+    const [filters] = await Promise.all([
+      this.filtersStorage.getDialogFiltersToStart(),
+      this.appMessagesManager.fillConversations()
+    ]);
+    const folders = filters.filter(({id}) => !REAL_FOLDERS.has(id));
+    const ignored = this.appPrivacyManager.getIgnoredRestrictionReasons();
+    const channels: {peerId: PeerId, title: string, folders: number[]}[] = [];
+    for(const dialog of this.getCachedDialogs(true)) {
+      const {peerId} = dialog;
+      if(!peerId.isAnyChat()) continue;
+      const chat = this.appChatsManager.getChat(peerId.toChatId());
+      if(chat?._ !== 'channel' || !chat.pFlags.broadcast || chat.pFlags.left || chat.pFlags.min ||
+        isRestricted(chat.restriction_reason || [], ignored)) continue;
+      channels.push({
+        peerId,
+        title: chat.title,
+        folders: folders.filter((folder) => this.filtersStorage.testDialogForFilter(dialog, folder)).map(({id}) => id)
+      });
+    }
+    return {channels, folders: folders.map(({id, title}) => ({id, title: title.text}))};
   }
 
   private setDialogIndexInFilter(

@@ -246,6 +246,7 @@
     &.force-hide-search {
       .main-search-sidebar-header {
         .input-search,
+        .sidebar-video-plaza,
         .sidebar-downloads-wrap,
         .sidebar-emoji-status,
         .sidebar-lock-button {
@@ -426,6 +427,11 @@
           inset-inline-start: 2.5rem;
         }
       }
+    }
+
+    .sidebar-video-plaza {
+      flex: none;
+      color: var(--primary-color);
     }
 
     .sidebar-downloads-wrap {

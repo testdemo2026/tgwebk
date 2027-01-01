@@ -51,6 +51,7 @@ import runJump from '@components/mediaViewer/jumpMessage';
 import VideoFeed, {feedVideo, plazaClip} from '@components/mediaViewer/videoFeed';
 import type {Clip, PlazaQueue} from '@components/videoPlaza/queue';
 import {trackWatch, type WatchStats} from '@components/videoPlaza/watch';
+import getQualityLevels, {playsOverHls} from '@lib/hls/getQualityLevels';
 
 const isItemIndex = (index: number) => typeof(index) === 'number' && index >= 0;
 
@@ -116,6 +117,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
   private feedBusy = false;
   private plaza?: PlazaQueue;
   private plazaIndex: number;
+  private plazaDirection = 1;
   private watch?: ReturnType<typeof trackWatch>;
 
   get searchContext() {
@@ -617,6 +619,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     this.watch?.dispose();
     this.watch = undefined;
     this.plazaIndex = index;
+    this.plazaDirection = direction || 1;
     this.plaza.visit(index);
     this.videoFeed.setIgnored(this.plaza.feedback.ignored(clip));
     this.onVideoPlaying = (video) => {
@@ -640,9 +643,8 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
   }
 
   private reorderPlaza() {
-    const next = this.plaza.items[this.plazaIndex + 1];
     this.plaza.rerank();
-    if(this.plaza.items[this.plazaIndex + 1]?.doc.id !== next?.doc.id) this.preloadNext();
+    this.planPlazaPreload();
   }
 
   private async stepPlaza(direction: number) {
@@ -671,12 +673,31 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     }
   }
 
+  private planPlazaPreload() {
+    const direction = this.plazaDirection;
+    const docs: MyDocument[] = [];
+    const limit = this.plaza.preloadLimit();
+    if(limit) {
+      for(const offset of [direction, -direction, direction * 2]) {
+        const clip = this.plaza.items[this.plazaIndex + offset];
+        if(!clip || !clip.doc.supportsStreaming || clip.doc.size > limit) continue;
+        const {media} = clip.message;
+        // HLS uses different playlists and chunks. Warming the original file
+        // would spend bandwidth on bytes the quality selector won't consume.
+        if(media._ === 'messageMediaDocument' && media.alt_documents?.length &&
+          playsOverHls(getQualityLevels(media.alt_documents.filter((doc) => doc._ === 'document')))) continue;
+        if(!apiManagerProxy.getCacheContext(clip.doc).downloaded) docs.push(clip.doc);
+      }
+    }
+    this.videoFeed.preloader.plan(docs, limit);
+  }
+
   private preloadNext() {
     if(this.plaza) {
       const index = this.plazaIndex;
       const preload = () => {
         if(this.closing || this.plazaIndex !== index || this.isAskedTooLate()) return;
-        this.videoFeed.preload(this.plaza.items[index + 1]?.doc, this.plaza.preloadLimit());
+        this.planPlazaPreload();
       };
       preload();
       if(this.plaza.more && index + 3 >= this.plaza.items.length) void this.plaza.load().then(preload);
@@ -685,7 +706,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     const next = this.listLoader.next[0];
     const chat = hotReloadGuard.appImManager?.chat;
     const limit = chat?.peerId === this.searchContext.peerId ? chat.autoDownload?.video : 0;
-    this.videoFeed.preload(limit && next ? feedVideo(this.getTargetMessage(next), this.searchContext) : undefined, limit);
+    this.videoFeed.preloader.plan(limit && next ? [feedVideo(this.getTargetMessage(next), this.searchContext)] : [], limit);
   }
 
   private resetFeedSearch(context: MediaSearchContext, reverse: boolean) {
@@ -723,6 +744,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     } else {
       const original = this.searchContext;
       this.videoFeed = new VideoFeed(this.wholeDiv, rootScope.myId, original, this.listLoader.reverse, this.stepFeed);
+      if(video) this.videoFeed.preloader.attach(video, doc.id);
       this.videoFeed.show(mid);
       this.albumThumbItems[1]([]);
       this.albumThumbCache.clear();

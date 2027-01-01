@@ -112,6 +112,7 @@ const ZOOM_MAX_VALUE = 4;
 
 const OPEN_TRANSITION_TIME = 200;
 const MOVE_TRANSITION_TIME = 350;
+const FEED_TRANSITION_TIME = 200;
 const USE_MEDIA_VIEWER_CLIP_PATH = true;
 const NO_MEDIA_VIEWER_CLIP_PATH = 'inset(0px)';
 
@@ -1722,6 +1723,7 @@ export default class AppMediaViewerBase<
   };
 
   protected async setMoverToTarget(target: HTMLElement, closing = false, fromRight = 0) {
+    if(closing) this.videoFeed?.preloader.destroy();
     this.dispatchEvent('setMoverBefore');
 
     // Keep geometry reads ahead of source-overlay style writes. Hiding the floating
@@ -1827,7 +1829,7 @@ export default class AppMediaViewerBase<
     // * at once. Closing, it fades as it does toward a source out of sight
     const animationLevel = liteMode.getAnimationLevel();
     const delay = animationLevel === 2 ?
-      (wasActive ? MOVE_TRANSITION_TIME : OPEN_TRANSITION_TIME) :
+      (wasActive ? (this.videoFeed ? FEED_TRANSITION_TIME : MOVE_TRANSITION_TIME) : OPEN_TRANSITION_TIME) :
       (animationLevel && !wasActive ? OPEN_TRANSITION_TIME : 0);
     if(animationLevel === 1 && closing) {
       target = undefined;
@@ -2473,7 +2475,7 @@ export default class AppMediaViewerBase<
       transform.replace(/(translate3d\([^,]+,)[^,]+,/, (_, prefix) => prefix + (toLeft ? -rect.height : this.viewerSize.height) + 'px,') :
       transform.replace(/translate3d\([^,]+,/, 'translate3d(' + (toLeft ? -rect.width : windowW) + 'px,');
 
-    const delay = liteMode.isAvailable('motion') ? MOVE_TRANSITION_TIME : 0;
+    const delay = liteMode.isAvailable('motion') ? (this.videoFeed ? FEED_TRANSITION_TIME : MOVE_TRANSITION_TIME) : 0;
     const transitionPromise = this.waitForMoverTransition(mover, delay, MOVER_TRANSFORM_PROPERTY);
     setMoverTransform(mover, newTransform);
 
@@ -3250,6 +3252,7 @@ export default class AppMediaViewerBase<
 
         // * don't remove
         div.append(video);
+        if(this.videoFeed && isDocument) this.videoFeed.preloader.attach(video, media.id);
         // * the more menu's actions on the shown video (Share at) wait for it
         this.updateMoreMenu();
 
@@ -3405,7 +3408,7 @@ export default class AppMediaViewerBase<
           let attachedCanPlay = false, buffering = false;
 
           const _onBuffering = (noCanPlay?: boolean) => {
-            if(buffering) {
+            if(buffering || this.tempId !== tempId || this.closing) {
               return;
             }
 
@@ -3431,6 +3434,7 @@ export default class AppMediaViewerBase<
 
             attachedCanPlay = true;
             video.addEventListener('canplay', () => {
+              if(this.tempId !== tempId || this.closing) return;
               attachedCanPlay = false;
               buffering = false;
               onCanPlay?.();
@@ -3486,9 +3490,12 @@ export default class AppMediaViewerBase<
             });
           }
 
+          // Let the incoming slide fetch and decode during the transition.
+          // createPlayer still waits for the mover to settle before adding controls.
+          const startDuringSlide = this.videoFeed && supportsStreaming && !isAudio;
           Promise.all([
             promise,
-            isLiveStream ? undefined : onAnimationEnd
+            isLiveStream || startDuringSlide ? undefined : onAnimationEnd
           ]).then(async() => {
             if(this.tempId !== tempId) {
               this.log.warn('media viewer changed video');
@@ -3496,6 +3503,7 @@ export default class AppMediaViewerBase<
             }
 
             const url = (await getCacheContext()).url;
+            if(this.tempId !== tempId || this.closing || !middleware()) return;
             // * keep a blob video's URL alive for seeks while the slide lives
             mover.middlewareHelper.get().onClean(pinObjectURL(url));
 

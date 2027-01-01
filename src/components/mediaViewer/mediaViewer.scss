@@ -81,6 +81,7 @@ $inactive-opacity: .4;
 }
 
 .media-viewer-whole.is-video-feed {
+  --move-duration: .2s;
   background: #080a0e;
   .media-viewer-switcher, &.is-detached .media-viewer-switcher:not(.hide) { display: none !important; }
   .media-viewer-topbar { background: linear-gradient(#0009, transparent); }

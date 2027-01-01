@@ -1,7 +1,8 @@
 import type {MyMessage} from '@appManagers/appMessagesManager';
 import type {MyDocument} from '@appManagers/appDocsManager';
 import type {MediaSearchContext} from '@components/appMediaPlaybackController';
-import getDocumentURL from '@appManagers/utils/docs/getDocumentURL';
+import FeedPreloader from '@components/mediaViewer/feedPreloader';
+import rootScope from '@lib/rootScope';
 import isMessageRestricted, {isMessageSensitive} from '@appManagers/utils/messages/isMessageRestricted';
 import Button, {replaceButtonIcon} from '@components/button';
 import I18n, {LangPackKey} from '@lib/langPack';
@@ -58,9 +59,7 @@ export default class VideoFeed {
   private readonly auto: HTMLButtonElement;
   private storageKey: string;
   private timeout: number;
-  private preloadTimer: number;
-  private preloadId: DocId;
-  private request: AbortController;
+  public readonly preloader = new FeedPreloader(() => this.user === rootScope.myId && apiManagerProxy.isServiceWorkerOnline());
   private current: number;
   private win: Window;
   public autoAdvance = true;
@@ -165,26 +164,8 @@ export default class VideoFeed {
     }
   }
 
-  public preload(doc?: MyDocument, limit = 0) {
-    if(doc && (!doc.supportsStreaming || !limit || doc.size > limit)) doc = undefined;
-    if(this.preloadId === doc?.id) return;
-    this.win.clearTimeout(this.preloadTimer);
-    this.request?.abort();
-    this.preloadId = doc?.id;
-    if(!doc) return;
-    this.preloadTimer = this.win.setTimeout(() => {
-      if(!apiManagerProxy.isServiceWorkerOnline() || this.win.document.hidden) return;
-      this.request = new AbortController();
-      void fetch(getDocumentURL(doc), {
-        signal: this.request.signal,
-        headers: {'X-Tweb-Preload': 'start', Range: 'bytes=0-'},
-        mode: 'same-origin'
-      }).catch(() => {});
-    }, 450);
-  }
-
   public destroy() {
-    this.preload();
+    this.preloader.destroy();
     this.win.clearTimeout(this.timeout);
     this.rail.remove();
     this.status.remove();

@@ -21,6 +21,19 @@ const USE_CACHE = true;
 const TEST_SLOW = false;
 const PRELOAD_SIZE = 20 * 1024 * 1024;
 
+// Only inspect top-level ISO BMFF boxes. A "moov" string in media data is
+// not an index. A missing/incomplete index may require the end of the file.
+function hasMp4Index(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for(let offset = 0; offset + 8 <= bytes.length;) {
+    const size = view.getUint32(offset);
+    if(size < 8 || offset + size > bytes.length) return false;
+    if(view.getUint32(offset + 4) === 0x6d6f6f76) return true; // moov
+    offset += size;
+  }
+  return false;
+}
+
 setInterval(() => {
   const mtprotoMessagePort = getMtprotoMessagePort();
   for(const [messagePort, promises] of deferredPromises) {
@@ -61,6 +74,10 @@ class Stream {
   private cacheSuffix = '';
   private limitPart: number;
   private loadedOffsets: Set<number> = new Set();
+  // Bridge the gap between download completion and the encrypted cache commit.
+  // Only the startup blocks are retained, and only while the write is pending.
+  private committing = new Map<string, Promise<Uint8Array>>();
+  private primed = false;
   private shouldPatchMp4: boolean | number;
   private inUse: number;
 
@@ -96,6 +113,9 @@ class Stream {
   };
 
   private async requestFilePartFromWorker(alignedOffset: number, limit: number, fromPreload = false) {
+    const key = this.getChunkKey(alignedOffset, limit);
+    const pending = this.committing.get(key);
+    if(pending) return pending;
     const payload: ServiceRequestFilePartTaskPayload = {
       docId: Stream.getDocId(this.info),
       dcId: this.info.dcId,
@@ -135,7 +155,11 @@ class Stream {
     const bytesPromise = deferred.then((uploadFile) => uploadFile.bytes);
 
     if(USE_CACHE) {
-      this.saveChunkToCache(bytesPromise, alignedOffset, limit);
+      const write = this.saveChunkToCache(bytesPromise, alignedOffset, limit);
+      if(this.primed && write && limit === this.limitPart && (!alignedOffset || alignedOffset === alignOffset(this.info.size - 1, limit))) {
+        this.committing.set(key, bytesPromise);
+        void write.finally(() => this.committing.delete(key));
+      }
       !fromPreload && this.preloadChunks(alignedOffset, PRELOAD_SIZE);
     }
 
@@ -160,8 +184,10 @@ class Stream {
     });
   }
 
-  private requestFilePart(alignedOffset: number, limit: number, fromPreload?: boolean) {
-    const promise = this.requestFilePartFromCache(alignedOffset, limit, fromPreload).then((bytes) => {
+  private requestFilePart(alignedOffset: number, limit: number, fromPreload?: boolean, inspect = false) {
+    const pending = this.committing.get(this.getChunkKey(alignedOffset, limit));
+    if(pending) return pending;
+    const promise = this.requestFilePartFromCache(alignedOffset, limit, fromPreload && !inspect).then((bytes) => {
       return bytes || this.requestFilePartFromWorker(alignedOffset, limit, fromPreload);
     });
 
@@ -221,10 +247,16 @@ class Stream {
     }
   }
 
-  public async preloadStart() {
+  public async preloadStart(checkIndex: boolean, signal?: AbortSignal) {
     this.destroyDebounced();
-    // Warm just the first cached block. A normal range read also starts the full read-ahead.
-    await this.requestFilePart(0, this.limitPart, true);
+    // Avoid normal playback's 20 MiB read-ahead. For an MP4 without a leading
+    // index, warm at most one additional aligned block after the first one.
+    this.primed = true;
+    const inspect = checkIndex && this.info.mimeType === 'video/mp4' && this.info.size > this.limitPart;
+    const first = await this.requestFilePart(0, this.limitPart, true, inspect);
+    if(inspect && !signal?.aborted && !hasMp4Index(first)) {
+      await this.requestFilePart(alignOffset(this.info.size - 1, this.limitPart), this.limitPart, true);
+    }
     return new Response(null, {status: 204});
   }
 
@@ -244,7 +276,8 @@ class Stream {
       offset = info.size - (info.size % limitPart);
     } */
 
-    const limit = end && end < this.limitPart ?
+    // A small initial browser probe can be sliced from the primed full block.
+    const limit = !this.primed && end && end < this.limitPart ?
       Math.max(SMALLEST_CHUNK_LIMIT, alignLimit(end - offset + 1)) :
       this.limitPart;
     const alignedOffset = alignOffset(offset, limit);
@@ -382,7 +415,7 @@ export default function onStreamFetch(event: FetchEvent, params: string, search:
     const stream = Stream.get(info);
     stream.setCacheSuffix(suffix);
     if(event.request.headers.get('X-Tweb-Preload') === 'start') {
-      return stream.preloadStart();
+      return stream.preloadStart(event.request.headers.get('X-Tweb-Index') === 'mp4', event.request.signal);
     }
 
     if(search === '_crbug1250841') {

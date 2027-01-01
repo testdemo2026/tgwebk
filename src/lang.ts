@@ -583,6 +583,8 @@ const lang = {
   'MediaViewer.Context.CopyFrame': 'Copy Frame',
   'VideoPlaza.Title': 'Video Plaza',
   'VideoPlaza.Back': 'Back to Video Plaza',
+  'VideoPlaza.Gestures': 'Swipe up for more · Double-tap to save · Hold for 2×',
+  'VideoPlaza.Bookmarked': 'Saved on this device',
   'VideoPlaza.Feed': 'Explore',
   'VideoPlaza.ForYou': 'For you',
   'VideoPlaza.ForYouNote': 'Picks adapt on this device as you watch, skip and save videos.',

@@ -1710,6 +1710,8 @@ const zhHansSupplement: Record<string, string | Record<string, string>> = {
   'MediaViewer.Context.CopyFrame': '复制当前帧',
   'VideoPlaza.Title': '视频广场',
   'VideoPlaza.Back': '返回视频广场',
+  'VideoPlaza.Gestures': '上滑切换 · 双击收藏 · 长按 2 倍速',
+  'VideoPlaza.Bookmarked': '已收藏到本机',
   'VideoPlaza.Feed': '广场',
   'VideoPlaza.ForYou': '推荐',
   'VideoPlaza.ForYouNote': '根据观看时长、完播率、快速划过和收藏，在本机实时调整推荐。',

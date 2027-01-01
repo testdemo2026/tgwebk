@@ -5,6 +5,8 @@ import FeedPreloader from '@components/mediaViewer/feedPreloader';
 import rootScope from '@lib/rootScope';
 import isMessageRestricted, {isMessageSensitive} from '@appManagers/utils/messages/isMessageRestricted';
 import Button, {replaceButtonIcon} from '@components/button';
+import Icon from '@components/icon';
+import type {PlazaGestures} from '@lib/mediaPlayer/plazaGestures';
 import I18n, {LangPackKey} from '@lib/langPack';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import type {Clip} from '@components/videoPlaza/queue';
@@ -59,6 +61,8 @@ export default class VideoFeed {
   private readonly auto: HTMLButtonElement;
   private storageKey: string;
   private timeout: number;
+  private flash?: HTMLElement;
+  private flashTimer: number;
   public readonly preloader = new FeedPreloader(() => this.user === rootScope.myId && apiManagerProxy.isServiceWorkerOnline());
   private current: number;
   private win: Window;
@@ -70,7 +74,7 @@ export default class VideoFeed {
     public readonly original: MediaSearchContext,
     public readonly reverse: boolean,
     public readonly step: (direction: number, bookmark?: number) => void,
-    private plaza?: {toggle: () => void, bookmark: () => void}
+    private plaza?: {toggle: () => void, bookmark: () => void, busy: () => boolean}
   ) {
     this.win = host.ownerDocument.defaultView;
     const {peerId, threadId, monoforumThreadId} = original;
@@ -110,11 +114,46 @@ export default class VideoFeed {
     this.auto.setAttribute('aria-pressed', 'true');
     action('arrow_down', 'VideoFeed.Next', () => step(1));
     host.append(this.rail, this.status);
-    this.notify('VideoFeed.Hint');
+    this.notify(plaza ? 'VideoPlaza.Gestures' : 'VideoFeed.Hint');
+  }
+
+  public gestures(blocked: () => boolean): PlazaGestures | undefined {
+    if(!this.plaza) return;
+    return {
+      blocked: () => this.user !== rootScope.myId || this.plaza.busy() || blocked(),
+      bookmark: (x, y) => {
+        if(!this.updateBookmark('save')) return;
+        this.notify('VideoPlaza.Bookmarked');
+        this.clearFlash();
+        const flash = this.flash = Icon('star_filled', 'video-plaza-flash');
+        flash.style.left = x + 'px';
+        flash.style.top = y + 'px';
+        this.rail.after(flash);
+        this.flashTimer = this.win.setTimeout(() => this.clearFlash(), 650);
+      },
+      showSpeed: (rate) => {
+        this.win.clearTimeout(this.timeout);
+        this.status.classList.toggle('video-plaza-speed', !!rate);
+        this.status.replaceChildren();
+        if(rate) {
+          const value = this.status.ownerDocument.createElement('bdi');
+          value.dir = 'ltr';
+          value.textContent = rate + '×';
+          this.status.append(Icon('fast_forward_filled'), value);
+        }
+      }
+    };
+  }
+
+  private clearFlash() {
+    this.win.clearTimeout(this.flashTimer);
+    this.flash?.remove();
+    this.flash = undefined;
   }
 
   public notify(key: LangPackKey) {
     this.win.clearTimeout(this.timeout);
+    this.status.classList.remove('video-plaza-speed');
     this.status.textContent = I18n.format(key, true);
     this.timeout = this.win.setTimeout(() => this.status.textContent = '', 2200);
   }
@@ -137,6 +176,8 @@ export default class VideoFeed {
   }
 
   public show(mid: number, peerId?: PeerId) {
+    this.clearFlash();
+    if(this.plaza && this.current !== undefined) this.status.textContent = '';
     if(peerId) this.storageKey = bookmarkKey(this.user, peerId);
     this.current = mid;
     const ids = this.read();
@@ -148,10 +189,17 @@ export default class VideoFeed {
   }
 
   public toggleBookmark(removeOnly?: number) {
-    const mid = removeOnly ?? this.current;
+    this.updateBookmark(removeOnly === undefined ? 'toggle' : 'remove', removeOnly);
+  }
+
+  private updateBookmark(action: 'toggle' | 'save' | 'remove', mid = this.current) {
     const ids = this.read();
     const index = ids.indexOf(mid);
-    if(removeOnly !== undefined && index === -1) return;
+    if(action === 'save' && index !== -1) {
+      if(!this.saved) this.show(mid);
+      return true;
+    }
+    if(action === 'remove' && index === -1) return false;
     if(index === -1) ids.unshift(mid);
     else ids.splice(index, 1);
     try {
@@ -159,12 +207,15 @@ export default class VideoFeed {
       else this.win.localStorage.removeItem(this.storageKey);
       this.show(this.current);
       this.plaza?.bookmark();
+      return true;
     } catch{
       this.notify('VideoFeed.StorageError');
+      return false;
     }
   }
 
   public destroy() {
+    this.clearFlash();
     this.preloader.destroy();
     this.win.clearTimeout(this.timeout);
     this.rail.remove();

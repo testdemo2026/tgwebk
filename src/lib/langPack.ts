@@ -307,7 +307,7 @@ namespace I18n {
         !langPack.strings.some(({key}) => key === 'AdFilter.Title') ||
         !langPack.strings.some(({key}) => key === 'AdFilter.Unavailable') ||
         !langPack.strings.some(({key}) => key === 'VideoFeed.Enter') ||
-        !langPack.strings.some(({key}) => key === 'VideoPlaza.NotInterested') ||
+        !langPack.strings.some(({key}) => key === 'VideoPlaza.Gestures') ||
         outdatedDriveAll || outdatedDriveTelegram;
 
       if(isZh) {

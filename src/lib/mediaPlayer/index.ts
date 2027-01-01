@@ -41,6 +41,7 @@ import {Accessor, createSignal, Setter} from 'solid-js';
 import {createQualityLevelsSwitchButton} from './qualityLevelsSwitchButton';
 import {createPlaybackRateButton} from './playbackRateButton';
 import {createSpeedDragHandler} from './speedDragHandler';
+import installPlazaGestures, {type PlazaGestures} from '@lib/mediaPlayer/plazaGestures';
 import {createPreview} from './preview';
 
 
@@ -130,6 +131,7 @@ export default class VideoPlayer extends ControlsHover {
     onPipClose,
     listenKeyboardEvents,
     windowFeedback,
+    plazaGestures,
     keyboardOverlayDepth = 1,
     useGlobalVolume,
     onVolumeChange,
@@ -159,6 +161,7 @@ export default class VideoPlayer extends ControlsHover {
     onPipClose?: VideoPlayer['onPipClose'],
     listenKeyboardEvents?: VideoPlayer['listenKeyboardEvents'],
     windowFeedback?: VideoPlayer['windowFeedback'],
+    plazaGestures?: PlazaGestures,
     keyboardOverlayDepth?: number,
     useGlobalVolume?: VolumeSelector['useGlobalVolume'],
     onVolumeChange?: VideoPlayer['onVolumeChange'],
@@ -251,7 +254,7 @@ export default class VideoPlayer extends ControlsHover {
 
     this.skin = 'default';
 
-    this.stylePlayer(duration);
+    this.stylePlayer(duration, plazaGestures);
 
     if(this.skin === 'default' && !live) {
       const controls = this.controls = this.wrapper.querySelector('.default__controls.ckin__controls') as HTMLDivElement;
@@ -354,7 +357,7 @@ export default class VideoPlayer extends ControlsHover {
     });
   }
 
-  private stylePlayer(initDuration: number) {
+  private stylePlayer(initDuration: number, plazaGestures?: PlazaGestures) {
     const {wrapper, video, skin, listenerSetter, live} = this;
 
     wrapper.classList.add(skin);
@@ -492,7 +495,7 @@ export default class VideoPlayer extends ControlsHover {
       };
       listenerSetter.addCleanup(clearPendingClick);
       if(!IS_TOUCH_SUPPORTED) {
-        if(this.canPause) {
+        if(this.canPause && !plazaGestures) {
           attachClickEvent(video, (event) => {
             if(this.checkInteraction() || video.dataset.wasChangingSpeed) {
               return;
@@ -568,7 +571,11 @@ export default class VideoPlayer extends ControlsHover {
         });
       }
 
-      if(this.canPause && !this.audio) {
+      const plaza = plazaGestures && installPlazaGestures(video, plazaGestures, () => {
+        if(!this.checkInteraction()) this.togglePlay();
+      });
+      if(plaza) listenerSetter.addCleanup(plaza.dispose);
+      if(this.canPause && !this.audio && !plaza) {
         this.speedDragHandler = createSpeedDragHandler({
           video: this.video,
           onShowSpeed: () => {
@@ -579,19 +586,20 @@ export default class VideoPlayer extends ControlsHover {
           }
         });
         this.wrapper.append(this.speedDragHandler.element);
-
+      }
+      if(this.canPause && !this.audio) {
         listenerSetter.add(video)('contextmenu', (e) => {
           e.preventDefault();
         });
       }
 
-      if(IS_TOUCH_SUPPORTED && !this.audio && this.canSeek) {
+      if(IS_TOUCH_SUPPORTED && !this.audio && this.canSeek && !plaza) {
         this.installTouchDoubleTapSeek();
       }
 
       if(fullScreenButton) {
         listenerSetter.add(video)('dblclick', () => {
-          if(!IS_TOUCH_SUPPORTED) {
+          if(!IS_TOUCH_SUPPORTED && !plaza) {
             clearPendingClick();
             if(this.videoFeed) this.videoFeed.bookmark();
             else this.toggleFullScreen();
@@ -636,11 +644,14 @@ export default class VideoPlayer extends ControlsHover {
       }
 
       onPlayCallbacks.push(onPlay);
+      // A preloaded slide can already be playing when its controls mount.
+      if(plaza && !video.paused) onPlay();
       onPauseCallbacks.push(() => {
         this.showControls(false);
       });
 
       listenerSetter.add(appMediaPlaybackController)('playbackParams', () => {
+        if(plaza?.holding()) return;
         if(this.video.playbackRate !== appMediaPlaybackController.playbackRate) {
           this.video.playbackRate = appMediaPlaybackController.playbackRate;
         }

@@ -601,7 +601,7 @@ export default class AppMediaViewerBase<
     this.wholeDiv.addEventListener('wheel', (event) => {
       const feed = this.videoFeed;
       if(!feed || this.feedBlocked() || event.ctrlKey || event.metaKey || event.altKey ||
-        (event.target as HTMLElement).closest('.ckin__controls, .media-viewer-caption, .media-viewer-topbar, .btn-menu, .zoom-container')) return;
+        (event.target as HTMLElement).closest('.ckin__controls, .media-viewer-caption, .video-plaza-details, .media-viewer-topbar, .btn-menu, .zoom-container')) return;
       cancelEvent(event);
       event.stopImmediatePropagation();
       if(Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
@@ -728,6 +728,7 @@ export default class AppMediaViewerBase<
             findUpClassName(e.target, 'ckin__player')) ||
           findUpAsChild(e.target as HTMLElement, this.zoomElements.container) ||
           findUpClassName(e.target, 'ckin__controls') ||
+          findUpClassName(e.target, 'video-plaza-details') ||
           findUpClassName(e.target, 'media-viewer-caption') ||
           findUpClassName(e.target, 'media-viewer-album-thumbs') ||
           (findUpClassName(e.target, 'media-viewer-topbar') && e.type !== 'wheel')) {
@@ -3297,7 +3298,11 @@ export default class AppMediaViewerBase<
 
           // const play = useController ? appMediaPlaybackController.willBePlayedMedia === video : true;
           const play = !isLiveStream && (!isAudio || video.readyState >= video.HAVE_CURRENT_DATA);
+          const plazaGestures = this.videoFeed?.gestures(() =>
+            this.tempId !== tempId || !!this.setMoverAnimationPromise || this.feedBlocked() || this.isAskedTooLate()
+          );
           const player = this.videoPlayer = new VideoPlayer({
+            plazaGestures,
             windowFeedback: this.isDetachedWindow && !isLiveStream && !isAudio ? this.showWindowFeedback : undefined,
             fullScreenElement: this.isDetachedWindow ? this.wholeDiv : undefined,
             videoTimestamps: this.videoTimestamps,
@@ -3374,10 +3379,9 @@ export default class AppMediaViewerBase<
           this.syncFeedPlayer();
           this.videoPlayer?.loadQualityLevels();
 
-          // Mark that a video player is present (vs a photo) and assume its controls
-          // start shown — they do on open. has-video-controls then tracks the
-          // controls' show/hide; on mobile the caption fades together with them.
-          this.wholeDiv.classList.add('has-video', 'has-video-controls');
+          // Plaza captions float above the bottom controls only while they're visible.
+          this.wholeDiv.classList.add('has-video');
+          this.wholeDiv.classList.toggle('has-video-controls', !plazaGestures || !!video.closest('.show-controls'));
 
           player.addEventListener('toggleControls', (show) => {
             this.wholeDiv.classList.toggle('has-video-controls', show);

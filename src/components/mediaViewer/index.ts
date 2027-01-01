@@ -29,7 +29,7 @@ import {MAX_FILE_SAVE_SIZE} from '@appManagers/constants';
 import I18n, {i18n, LangPackKey} from '@lib/langPack';
 import wrapEmojiText from '@richTextProcessor/wrapEmojiText';
 import wrapWebPageDescription from '@components/wrappers/webPageDescription';
-import Button from '@components/button';
+import Button, {replaceButtonIcon} from '@components/button';
 import onQuoteClick from '@helpers/dom/onQuoteClick';
 import {canCopyMediaToClipboard, canCopyVideoFrameToClipboard} from '@helpers/copyMediaToClipboard';
 import toHHMMSS from '@helpers/string/toHHMMSS';
@@ -594,6 +594,7 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
     this.videoFeed = new VideoFeed(this.wholeDiv, rootScope.myId, {
       peerId: clip.message.peerId, inputFilter: {_: 'inputMessagesFilterVideo'}
     }, false, this.stepFeed, {
+      busy: () => this.feedBusy,
       toggle: () => {
         if(this.feedBusy || this.feedBlocked() || this.isAskedTooLate()) return;
         const item = queue.items[this.plazaIndex];
@@ -610,7 +611,12 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
       this.watch?.dispose();
       queue.leaveViewer();
     });
-    this.wholeDiv.classList.add('is-video-feed');
+    this.wholeDiv.classList.add('is-video-feed', 'is-video-plaza');
+    const details = this.wholeDiv.ownerDocument.createElement('div');
+    details.className = 'video-plaza-details';
+    details.append(this.author.container, this.content.caption);
+    this.wholeDiv.append(details);
+    replaceButtonIcon(this.feedButton, 'back');
     this.feedButton.lastElementChild.replaceWith(i18n('VideoPlaza.Back'));
     return this.openPlazaClip(index, clip, 0);
   }

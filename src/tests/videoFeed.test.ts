@@ -100,6 +100,15 @@ test('plaza changes channel for equal message IDs, skipping unavailable videos w
   viewer.openVideoPlaza(queue, 0, items[0]);
   const star = viewer.videoFeed.rail.querySelector('.video-feed-star');
   const dislike = viewer.videoFeed.rail.querySelector('.video-feed-dislike');
+  const gestures = viewer.videoFeed.gestures(() => false);
+  gestures.bookmark(105, 203);
+  gestures.bookmark(106, 200);
+  expect(star.getAttribute('aria-pressed')).toBe('true');
+  expect(viewer.wholeDiv.querySelectorAll('.video-plaza-flash')).toHaveLength(1);
+  expect(update).toHaveBeenCalledExactlyOnceWith(items[0], true, undefined);
+  star.click();
+  expect(star.getAttribute('aria-pressed')).toBe('false');
+  expect(viewer.wholeDiv.querySelector('.video-plaza-flash')).toBeNull();
   star.click();
   dislike.click();
   expect(update).toHaveBeenLastCalledWith(items[0], true, undefined);

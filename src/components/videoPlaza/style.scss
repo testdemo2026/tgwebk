@@ -120,6 +120,13 @@
   input[type=search] { width: 100%; }
   select { max-width: 55%; }
   select option { background: var(--surface-color); }
+  .vp-select-all {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1rem;
+    label { flex: 1 0 auto; }
+  }
+  .vp-kinds { margin-block-start: .875rem; }
   .vp-channels {
     overflow-y: auto;
     max-height: min(40vh, 22rem);
@@ -128,6 +135,9 @@
     scrollbar-width: thin;
     label {
       padding-inline: .375rem;
+      justify-content: flex-start;
+      input { margin-inline-start: auto; }
+      .tgico { font-size: 1.25rem; color: var(--secondary-text-color); }
       border-radius: .625rem;
       &:hover, &:focus-within { background: var(--vp-tint); }
     }

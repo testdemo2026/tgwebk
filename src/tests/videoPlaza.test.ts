@@ -1,7 +1,7 @@
 import {createDialogsStorage} from '@/tests/helpers/dialogsStorage';
 import deferredPromise from '@helpers/cancellablePromise';
 import {
-  channelPages, matches, PlazaQueue, remember, savedPages, selectChannels, type Batch, type Clip, type Filters, type Sources, type Viewed
+  channelPages, matches, PlazaQueue, remember, savedPages, selectSources, type Batch, type Clip, type Filters, type Selection, type Sources, type Viewed
 } from '@components/videoPlaza/queue';
 
 const a = (-11) as PeerId, b = (-12) as PeerId, c = (-13) as PeerId, d = (-14) as PeerId;
@@ -10,35 +10,58 @@ const message = (peerId: PeerId, mid: number, file = peerId + '-' + mid): any =>
 const toClip = (value: any): Clip => ({message: value, doc: value.media.document});
 const queue = (batch: () => Promise<Batch>, change = vi.fn()) => new PlazaQueue(batch, toClip, change, vi.fn(), () => 0);
 
-test('catalog only exposes joined broadcast channels and uses the folder membership rules', async() => {
+test('catalog includes joined channels, basic groups and supergroups with their folder memberships', async() => {
+  const chats = [
+    {_: 'channel', pFlags: {broadcast: true}},
+    {_: 'channel', pFlags: {megagroup: true, forum: true}},
+    {_: 'chat', pFlags: {}},
+    {_: 'channel', pFlags: {broadcast: true, left: true}},
+    {_: 'channel', pFlags: {megagroup: true}, restriction_reason: [{reason: 'blocked', platform: 'all'}]},
+    {_: 'channel', pFlags: {megagroup: true, left: true}},
+    {_: 'chat', pFlags: {left: true}},
+    {_: 'chat', pFlags: {deactivated: true}},
+    {_: 'chat', pFlags: {}, migrated_to: {}},
+    {_: 'channelForbidden'},
+    {_: 'chatForbidden'},
+    {_: 'channel', pFlags: {megagroup: true, monoforum: true}},
+    {_: 'channel', pFlags: {megagroup: true, min: true}},
+    {_: 'channel', pFlags: {megagroup: true}, banned_rights: {pFlags: {view_messages: true}}}
+  ];
   const storage = createDialogsStorage({
     appMessagesManager: {fillConversations: vi.fn()},
     appPrivacyManager: {getIgnoredRestrictionReasons: () => new Set()},
     appChatsManager: {
-      getChat: (id: number) => ({
-        _: 'channel', pFlags: {broadcast: id !== 12, left: id === 13}, title: String(id),
-        restriction_reason: id === 14 ? [{reason: 'blocked', platform: 'all'}] : []
-      })
+      getChat: (id: number) => ({...chats[id - 11], title: String(id)})
     },
     filtersStorage: {
       getDialogFiltersToStart: () => [0, 1, 3, 4].map((id) => ({id, title: {text: 'F' + id}})),
       testDialogForFilter: (_: unknown, filter: {id: number}) => filter.id === 4
     }
   });
-  vi.spyOn(storage, 'getCachedDialogs').mockReturnValue([a, b, c, d, 15 as PeerId].map((peerId) => ({peerId})) as any);
+  vi.spyOn(storage, 'getCachedDialogs').mockReturnValue([...chats.map((_, i) => -11 - i), 11].map((peerId) => ({peerId})) as any);
   expect(await storage.getVideoPlazaSources()).toEqual({
-    channels: [{peerId: a, title: '11', folders: [4]}],
+    peers: [
+      {peerId: a, kind: 'channels', title: '11', folders: [4]},
+      {peerId: b, kind: 'groups', title: '12', folders: [4]},
+      {peerId: c, kind: 'groups', title: '13', folders: [4]}
+    ],
     folders: [{id: 3, title: 'F3'}, {id: 4, title: 'F4'}]
   });
 });
 
-test('overlapping folders, individually picked channels and removed peers form one live selection', () => {
-  const sources: Sources = {folders: [], channels: [
-    {peerId: a, title: 'a', folders: [3, 4]}, {peerId: b, title: 'b', folders: [4]}, {peerId: c, title: 'c', folders: []}
+test('channel and group shortcuts are independent and overlapping folders never duplicate peers', () => {
+  const sources: Sources = {folders: [], peers: [
+    {peerId: a, kind: 'channels', title: 'a', folders: [3, 4]},
+    {peerId: b, kind: 'groups', title: 'b', folders: [4]},
+    {peerId: c, kind: 'groups', title: 'c', folders: []}
   ]};
-  expect(selectChannels(sources, {all: false, channels: [a, c, d], folders: [3, 4]})).toEqual([a, b, c]);
-  expect(selectChannels(sources, {all: false, channels: [], folders: [3]})).toEqual([a]);
-  expect(selectChannels(sources, {all: true, channels: [], folders: []})).toEqual([a, b, c]);
+  const empty: Selection = {all: false, allGroups: false, channels: [], groups: [], folders: []};
+  expect(selectSources(sources, {...empty, channels: [a], groups: [c, d], folders: [3, 4]})).toEqual([a, b, c]);
+  expect(selectSources(sources, {...empty, folders: [4]})).toEqual([a, b]);
+  expect(selectSources(sources, {...empty, all: true})).toEqual([a]);
+  expect(selectSources(sources, {...empty, allGroups: true})).toEqual([b, c]);
+  expect(selectSources(sources, {...empty, all: true, groups: [c]})).toEqual([a, c]);
+  expect(selectSources(sources, {...empty, all: true, allGroups: true})).toEqual([a, b, c]);
 });
 
 test('interleaves channels, rotates bounded batches, and advances each independent cursor even with duplicate files', async() => {

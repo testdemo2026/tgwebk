@@ -8,7 +8,9 @@ export const PAGE = 12;
 const CONCURRENCY = 3;
 
 export type Sources = Awaited<ReturnType<DialogsStorage['getVideoPlazaSources']>>;
-export type Selection = {all: boolean, folders: number[], channels: PeerId[]};
+export type Source = Sources['peers'][number];
+// The existing "all" preference continues to mean all channels only.
+export type Selection = {all: boolean, allGroups: boolean, folders: number[], channels: PeerId[], groups: PeerId[]};
 export type Filters = {
   random: boolean,
   unseen: boolean,
@@ -30,11 +32,13 @@ export type PlazaFeedback = {
 export type Page = {messages: MyMessage[], next?: number};
 export type ReadPage = (peerId: PeerId, offsetId: number, limit: number) => Promise<Page>;
 
-export function selectChannels(sources: Sources, selection: Selection) {
-  const ids = new Set(selection.channels);
+export function selectSources(sources: Sources, selection: Selection) {
+  const channels = new Set(selection.channels);
+  const groups = new Set(selection.groups);
   const folders = new Set(selection.folders);
-  return sources.channels.filter(({peerId, folders: membership}) =>
-    selection.all || ids.has(peerId) || membership.some((id) => folders.has(id))
+  return sources.peers.filter(({peerId, kind, folders: membership}) =>
+    (kind === 'groups' ? selection.allGroups || groups.has(peerId) : selection.all || channels.has(peerId)) ||
+    membership.some((id) => folders.has(id))
   ).map(({peerId}) => peerId);
 }
 
@@ -63,7 +67,7 @@ function shuffle<T>(items: T[]) {
 
 export type Batch = {messages: MyMessage[], more: boolean, failed: boolean};
 
-// Each channel has its own Telegram cursor. Move unfinished sources to the
+// Each source has its own Telegram cursor. Move unfinished sources to the
 // back, so even a large folder starts playing after three requests.
 export function channelPages(ids: PeerId[], read: ReadPage, random: boolean) {
   const pending = Array.from(new Set(ids), (peerId) => ({peerId, offset: 0}));
@@ -126,7 +130,7 @@ export class PlazaQueue {
     private toClip: (message: MyMessage) => Clip | undefined,
     private change: () => void,
     public played: (clip: Clip) => void,
-    public preloadLimit: () => number,
+    public preloadLimit: (peerId: PeerId) => number,
     private rank?: (clips: Clip[], previous?: PeerId, existing?: boolean) => Clip[],
     public feedback?: PlazaFeedback
   ) {}

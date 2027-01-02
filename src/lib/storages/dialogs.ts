@@ -708,7 +708,7 @@ export default class DialogsStorage extends AppManager {
     return [].concat(...arrays) as Dialog[];
   }
 
-  // Only send the channel picker the names and memberships it displays. Folder
+  // Only send the source picker the names, kinds and memberships it displays. Folder
   // rules (including exclusions, muted and archived chats) live in this worker.
   public async getVideoPlazaSources() {
     const [filters] = await Promise.all([
@@ -717,20 +717,27 @@ export default class DialogsStorage extends AppManager {
     ]);
     const folders = filters.filter(({id}) => !REAL_FOLDERS.has(id));
     const ignored = this.appPrivacyManager.getIgnoredRestrictionReasons();
-    const channels: {peerId: PeerId, title: string, folders: number[]}[] = [];
+    const peers: {peerId: PeerId, kind: 'channels' | 'groups', title: string, folders: number[]}[] = [];
     for(const dialog of this.getCachedDialogs(true)) {
       const {peerId} = dialog;
       if(!peerId.isAnyChat()) continue;
       const chat = this.appChatsManager.getChat(peerId.toChatId());
-      if(chat?._ !== 'channel' || !chat.pFlags.broadcast || chat.pFlags.left || chat.pFlags.min ||
-        isRestricted(chat.restriction_reason || [], ignored)) continue;
-      channels.push({
+      if(!chat || (chat._ !== 'channel' && chat._ !== 'chat') || chat.pFlags.left) continue;
+      if(chat._ === 'chat') {
+        if(chat.pFlags.deactivated || chat.migrated_to) continue;
+      } else {
+        const flags = chat.pFlags;
+        if(flags.min || flags.monoforum || !(flags.broadcast || flags.megagroup || flags.gigagroup) ||
+          chat.banned_rights?.pFlags.view_messages || isRestricted(chat.restriction_reason || [], ignored)) continue;
+      }
+      peers.push({
         peerId,
+        kind: chat._ === 'channel' && chat.pFlags.broadcast ? 'channels' : 'groups',
         title: chat.title,
         folders: folders.filter((folder) => this.filtersStorage.testDialogForFilter(dialog, folder)).map(({id}) => id)
       });
     }
-    return {channels, folders: folders.map(({id, title}) => ({id, title: title.text}))};
+    return {peers, folders: folders.map(({id, title}) => ({id, title: title.text}))};
   }
 
   private setDialogIndexInFilter(

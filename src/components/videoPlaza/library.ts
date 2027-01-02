@@ -14,6 +14,8 @@ export default class PlazaLibrary {
     const selection = this.read('sources');
     this.selection = {
       all: selection?.all === true,
+      allGroups: selection?.allGroups === true,
+      groups: Array.isArray(selection?.groups) ? selection.groups.filter(Number.isSafeInteger) : [],
       folders: Array.isArray(selection?.folders) ? selection.folders.filter(Number.isSafeInteger) : [],
       channels: Array.isArray(selection?.channels) ? selection.channels.filter(Number.isSafeInteger) : []
     };

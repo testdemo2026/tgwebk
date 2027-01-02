@@ -132,6 +132,17 @@ test('plaza changes channel for equal message IDs, skipping unavailable videos w
   dispose();
 });
 
+test('existing all-channel selections do not opt into all groups, and group picks persist per account', async() => {
+  const {default: PlazaLibrary} = await import('@components/videoPlaza/library');
+  const user = 99 as PeerId;
+  localStorage.setItem('videoPlaza:99:sources', JSON.stringify({all: true, folders: [], channels: []}));
+  const library = new PlazaLibrary(user, vi.fn());
+  expect(library.selection).toMatchObject({all: true, allGroups: false, groups: []});
+  library.select({...library.selection, groups: [-12 as PeerId]});
+  expect(new PlazaLibrary(user, vi.fn()).selection).toEqual(library.selection);
+  expect(new PlazaLibrary(88 as PeerId, vi.fn()).selection.groups).toEqual([]);
+});
+
 test('plaza recommendations only receive this account’s saved references from selected channels', async() => {
   const {default: PlazaLibrary} = await import('@components/videoPlaza/library');
   const channels = [-11, -12, -13] as PeerId[];

@@ -15,8 +15,8 @@ import {plazaClip} from '@components/mediaViewer/videoFeed';
 import PlazaLibrary from '@components/videoPlaza/library';
 import {recommendations} from '@components/videoPlaza/recommendations';
 import {
-  channelPages, matches, PAGE, PlazaQueue, savedPages, selectChannels,
-  type Filters, type Sources, type VideoRef
+  channelPages, matches, PAGE, PlazaQueue, savedPages, selectSources,
+  type Filters, type Source, type Sources, type VideoRef
 } from '@components/videoPlaza/queue';
 import '@components/videoPlaza/style.scss';
 
@@ -33,7 +33,7 @@ export default function VideoPlaza() {
   const [warning, setWarning] = createSignal<LangPackKey>();
   const library = new PlazaLibrary(user, () => setWarning('VideoPlaza.LocalError'));
   const [dismissed, setDismissed] = createSignal(library.dismissed.length);
-  const [sources, setSources] = createSignal<Sources>({channels: [], folders: []});
+  const [sources, setSources] = createSignal<Sources>({peers: [], folders: []});
   const [loading, setLoading] = createSignal(true);
   const [failed, setFailed] = createSignal(false);
   const [section, setSection] = createSignal<Section>('VideoPlaza.Feed');
@@ -43,14 +43,16 @@ export default function VideoPlaza() {
   const [selection, setSelection] = createSignal(library.selection);
   const [filters, setFilters] = createSignal(defaults);
   const [search, setSearch] = createSignal('');
+  const [kind, setKind] = createSignal<Source['kind']>();
   const [queue, setQueue] = createSignal<PlazaQueue>(undefined, {equals: false});
   const [start, setStart] = createSignal(0);
   const [opening, setOpening] = createSignal(false);
-  const selected = createMemo(() => selectChannels(sources(), selection()));
-  const titles = createMemo(() => new Map(sources().channels.map(({peerId, title}) => [peerId, title])));
-  const channels = createMemo(() => {
+  const selected = createMemo(() => selectSources(sources(), selection()));
+  const selectedPeers = createMemo(() => new Set(selected()));
+  const byPeer = createMemo(() => new Map(sources().peers.map((source) => [source.peerId, source])));
+  const visible = createMemo(() => {
     const term = search().trim().toLowerCase();
-    return sources().channels.filter(({title}) => title.toLowerCase().includes(term));
+    return sources().peers.filter((source) => (!kind() || source.kind === kind()) && source.title.toLowerCase().includes(term));
   });
   const items = createMemo(() => queue()?.items.slice(start(), start() + PAGE) || []);
   let appliedFilters = defaults;
@@ -88,6 +90,7 @@ export default function VideoPlaza() {
     setSelection(library.selection);
     setFilters(appliedFilters);
     setSearch('');
+    setKind(undefined);
   }
 
   function edit(panel: 'sources' | 'filters') {
@@ -120,7 +123,7 @@ export default function VideoPlaza() {
     const options = forYou() ? {...filters(), random: false, unseen: false} : filters();
     const watched = new Set(library.history.map(({id}) => id));
     const now = Date.now() / 1000;
-    const available = titles();
+    const available = byPeer();
     const profile = forYou() ? recommendations(
       selected(), library.history, library.bookmarks(selected()),
       ({peerId, mid}) => plazaClip(apiManagerProxy.getMessageByPeer(peerId, mid)), now, library.dismissed
@@ -154,8 +157,11 @@ export default function VideoPlaza() {
       }
     }, (clip) => {
       if(active() && current === next) library.record(clip);
-    }, () => appSettings.autoDownload?.video?.channels && !appSettings.autoDownloadNew?.pFlags.disabled ?
-      appSettings.autoDownloadNew?.video_size_max : 0, profile?.rank, {
+    }, (peerId) => {
+      const source = available.get(peerId);
+      return source && appSettings.autoDownload?.video?.[source.kind] && !appSettings.autoDownloadNew?.pFlags.disabled ?
+        appSettings.autoDownloadNew?.video_size_max || 0 : 0;
+    }, profile?.rank, {
       ignored: (clip) => library.ignored(clip),
       toggle: (clip) => {
         if(!active() || current !== next) return;
@@ -266,12 +272,21 @@ export default function VideoPlaza() {
               <section>
                 <h3>{i18n('VideoPlaza.Pick')}</h3>
                 <p>{i18n('VideoPlaza.Intro')}</p>
-                <Show when={sources().channels.length} fallback={<p>{i18n('VideoPlaza.None')}</p>}>
-                  <label>{i18n('VideoPlaza.All')}
-                    <input type="checkbox" checked={selection().all} onChange={(e) =>
-                      setSelection({all: e.currentTarget.checked, folders: [], channels: []})} />
-                  </label>
-                  <Show when={!selection().all}>
+                <Show when={sources().peers.length} fallback={<p>{i18n('VideoPlaza.None')}</p>}>
+                  <div class="vp-select-all">
+                    <For each={['channels', 'groups'] as const}>{(type) => {
+                      const field = type === 'groups' ? 'allGroups' : 'all';
+                      return (
+                        <Show when={sources().peers.some((source) => source.kind === type)}>
+                          <label>{i18n(type === 'groups' ? 'VideoPlaza.AllGroups' : 'VideoPlaza.All')}
+                            <input type="checkbox" checked={selection()[field]} onChange={(e) =>
+                              setSelection({...selection(), [field]: e.currentTarget.checked})} />
+                          </label>
+                        </Show>
+                      );
+                    }}</For>
+                  </div>
+                  <Show when={!selection().all || !selection().allGroups}>
                     <Show when={sources().folders.length}>
                       <h4>{i18n('VideoPlaza.Folders')}</h4>
                       <div class="vp-folders">
@@ -283,17 +298,25 @@ export default function VideoPlaza() {
                         )}</For>
                       </div>
                     </Show>
-                    <h4>{i18n('VideoPlaza.Channels')}</h4>
+                    <div class="vp-options vp-kinds">
+                      <button aria-pressed={!kind()} onClick={() => setKind(undefined)}>{i18n('VideoPlaza.AllTypes')}</button>
+                      <button aria-pressed={kind() === 'channels'} onClick={() => setKind('channels')}>{i18n('VideoPlaza.Channels')}</button>
+                      <button aria-pressed={kind() === 'groups'} onClick={() => setKind('groups')}>{i18n('VideoPlaza.Groups')}</button>
+                    </div>
                     <input type="search" value={search()} onInput={(e) => setSearch(e.currentTarget.value)}
                       aria-label={I18n.format('VideoPlaza.Find', true)} placeholder={I18n.format('VideoPlaza.Find', true)} />
                     <div class="vp-channels">
-                      <For each={channels()} fallback={<p>{i18n('VideoPlaza.NoResults')}</p>}>{({title, peerId, folders}) => {
-                        const included = () => folders.some((id) => selection().folders.includes(id));
+                      <For each={visible()} fallback={<p>{i18n('VideoPlaza.NoResults')}</p>}>{({title, peerId, folders, kind}) => {
+                        const group = kind === 'groups';
+                        const included = () => (group ? selection().allGroups : selection().all) ||
+                          folders.some((id) => selection().folders.includes(id));
                         return (
                           <label>
+                            {Icon(group ? 'group' : 'channel')}
                             <bdi>{title}</bdi>
-                            <input type="checkbox" disabled={included()} checked={included() || selection().channels.includes(peerId)}
-                              onChange={() => setSelection({...selection(), channels: toggle(selection().channels, peerId)})} />
+                            <input type="checkbox" disabled={included()} checked={selectedPeers().has(peerId)}
+                              aria-label={I18n.format(group ? 'VideoPlaza.GroupName' : 'VideoPlaza.ChannelName', true, [title])}
+                              onChange={() => setSelection({...selection(), [kind]: toggle(selection()[kind], peerId)})} />
                           </label>
                         );
                       }}</For>
@@ -359,7 +382,7 @@ export default function VideoPlaza() {
                       </Show>
                       <span dir="ltr">{toHHMMSS(doc.duration | 0)}</span>
                     </span>
-                    <bdi>{titles().get(message.peerId)}</bdi>
+                    <bdi>{byPeer().get(message.peerId)?.title}</bdi>
                     <Show when={reason}><small class="vp-reason">{i18n(reason)}</small></Show>
                     <small>{new Date(message.date * 1000).toLocaleDateString()}</small>
                   </button>

@@ -682,18 +682,19 @@ export default class AppMediaViewer extends AppMediaViewerBase<'caption', 'delet
   private planPlazaPreload() {
     const direction = this.plazaDirection;
     const docs: MyDocument[] = [];
-    const limit = this.plaza.preloadLimit();
-    if(limit) {
-      for(const offset of [direction, -direction, direction * 2]) {
-        const clip = this.plaza.items[this.plazaIndex + offset];
-        if(!clip || !clip.doc.supportsStreaming || clip.doc.size > limit) continue;
-        const {media} = clip.message;
-        // HLS uses different playlists and chunks. Warming the original file
-        // would spend bandwidth on bytes the quality selector won't consume.
-        if(media._ === 'messageMediaDocument' && media.alt_documents?.length &&
-          playsOverHls(getQualityLevels(media.alt_documents.filter((doc) => doc._ === 'document')))) continue;
-        if(!apiManagerProxy.getCacheContext(clip.doc).downloaded) docs.push(clip.doc);
-      }
+    let limit = 0;
+    for(const offset of [direction, -direction, direction * 2]) {
+      const clip = this.plaza.items[this.plazaIndex + offset];
+      if(!clip?.doc.supportsStreaming) continue;
+      const sourceLimit = this.plaza.preloadLimit(clip.message.peerId);
+      if(!sourceLimit || clip.doc.size > sourceLimit) continue;
+      limit = Math.max(limit, sourceLimit);
+      const {media} = clip.message;
+      // HLS uses different playlists and chunks. Warming the original file
+      // would spend bandwidth on bytes the quality selector won't consume.
+      if(media._ === 'messageMediaDocument' && media.alt_documents?.length &&
+        playsOverHls(getQualityLevels(media.alt_documents.filter((doc) => doc._ === 'document')))) continue;
+      if(!apiManagerProxy.getCacheContext(clip.doc).downloaded) docs.push(clip.doc);
     }
     this.videoFeed.preloader.plan(docs, limit);
   }
